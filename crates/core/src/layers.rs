@@ -53,6 +53,9 @@ pub struct LayerInfo {
     pub can_merge: bool,
     pub can_combine: bool,
     pub can_clip: bool,
+    /// A timeline layer: one row for all its drawings.
+    #[uniffi(default = false)]
+    pub track: bool,
     /// A filter layer's filter, by the name its plugin gives it (its id while no plugin on offers
     /// it): it has no paint, and shows what is below it through the filter (interface 17).
     #[uniffi(default = None)]
@@ -511,7 +514,7 @@ impl CanvasSession {
             .into_iter()
             .rev()
             .filter(|(id, a)| *a >= 26 && doc.layer(*id).is_some_and(|l| l.visible))
-            .map(|(id, _)| id.0)
+            .map(|(id, _)| doc.row_of(id).0)
             .collect()
     }
 
@@ -540,7 +543,14 @@ impl CanvasSession {
             let g = &self.shared.lock().doc.guide;
             g.on || g.set_up
         };
-        layer_options(l, masked, guided)
+        let mut rows = layer_options(l, masked, guided);
+        if l.track {
+            use LayerOption as O;
+            rows.retain(|r| {
+                matches!(r.option, O::Rename | O::Select | O::Copy | O::Fill | O::Clear | O::AlphaLock | O::Invert)
+            });
+        }
+        rows
     }
 
     /// Top layer first, as the panel lists them.
@@ -551,22 +561,26 @@ impl CanvasSession {
             .layers()
             .iter()
             .rev()
+            // a track's drawings are its one row
+            .filter(|l| st.doc.track_of(l.id).is_none())
             .map(|l| LayerInfo {
                 id: l.id.0,
                 name: l.name.clone(),
                 visible: l.visible,
                 opacity: l.opacity,
                 blend: l.blend.id(),
-                alpha_lock: l.alpha_lock,
+                alpha_lock: st.doc.layer(st.doc.shown_of(l.id)).is_some_and(|d| d.alpha_lock),
                 clipped: l.clipped,
                 // a plugin's layer its plugin can't take strokes on (off, say) shows locked
                 locked: st.doc.is_locked(l.id) || st.plugin_layer_off(l.id),
-                current: l.id == current,
+                current: l.id == st.doc.row_of(current),
                 picked: st.doc.is_picked(l.id),
                 reference: l.reference,
                 private: l.private,
                 assisted: st.doc.is_assisted(l.id),
+                track: l.track,
                 kind: match l.kind {
+                    _ if l.track => LayerType::Paint,
                     LayerKind::Paint => LayerType::Paint,
                     LayerKind::Group => LayerType::Group,
                     LayerKind::Mask => LayerType::Mask,
@@ -1168,6 +1182,9 @@ impl CanvasSession {
     /// Turns layer `id`'s alpha lock on or off: one step, named as measured ("Undo Alpha Lock on").
     pub fn set_layer_alpha_lock(&self, id: u64, on: bool) -> bool {
         self.change(if on { "Alpha Lock on" } else { "Alpha Lock off" }, |d| {
+            if d.layer(LayerId(id)).is_some_and(|l| l.track) {
+                return d.set_row_alpha_lock(LayerId(id), on).then_some(());
+            }
             changed(d, id, |l| l.alpha_lock != on)
                 .then(|| d.set_alpha_lock(LayerId(id), on))
                 .filter(|ok| *ok)
@@ -1373,8 +1390,9 @@ impl CanvasSession {
         st.doc
             .layers()
             .iter()
-            .filter(|l| l.kind != LayerKind::Group)
-            .map(|l| LayerVersion { id: l.id.0, version: canvas.layer_version(l.id) })
+            .filter(|l| l.kind != LayerKind::Group || l.track)
+            // a track's picture is its shown drawing's
+            .map(|l| LayerVersion { id: l.id.0, version: canvas.layer_version(st.doc.shown_of(l.id)) })
             .collect()
     }
 
@@ -1382,7 +1400,7 @@ impl CanvasSession {
     pub fn layer_thumbnail(&self, id: u64, max_side: u32) -> Option<ThumbnailImage> {
         // each read started under the lock and waited for once it is let go, so touches and
         // frames go on meanwhile (thumbnails are read after every change while Layers is open)
-        let id = LayerId(id);
+        let id = self.shared.lock().doc.shown_of(LayerId(id));
         let no_canvas = || procraft_gpu::GpuError::Readback("no canvas".into());
         let read = || -> Result<Option<procraft_gpu::Thumbnail>, procraft_gpu::GpuError> {
             // (beside the frames, once they have laid a heavy stroke's end rather than all the rest

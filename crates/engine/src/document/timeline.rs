@@ -59,7 +59,7 @@ impl Document {
     }
 
     /// A track's shown drawing; anything else itself.
-    pub(super) fn shown_of(&self, id: LayerId) -> LayerId {
+    pub fn shown_of(&self, id: LayerId) -> LayerId {
         if !self.is_track(id) {
             return id;
         }

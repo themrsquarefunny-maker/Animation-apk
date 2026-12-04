@@ -115,6 +115,7 @@ impl CanvasSession {
     pub fn select_layer_contents(&self, id: u64) -> bool {
         let mut guard = self.shared.lock();
         let st = &mut *guard;
+        let id = st.doc.shown_of(LayerId(id)).0;
         let (w, h) = (st.doc.width(), st.doc.height());
         let mut mask = Mask::empty(w, h);
         // only where it is painted is read back (nothing selected if nowhere)
@@ -141,7 +142,7 @@ impl CanvasSession {
     pub fn copy_layer_contents(&self, id: u64) -> Option<ThumbnailImage> {
         let mut guard = self.shared.lock();
         let st = &mut *guard;
-        let rgba = st.layer_pixels(LayerId(id))?;
+        let rgba = st.layer_pixels(st.doc.shown_of(LayerId(id)))?;
         Some(ThumbnailImage { width: st.doc.width(), height: st.doc.height(), rgba })
     }
 
@@ -150,7 +151,7 @@ impl CanvasSession {
     pub fn fill_layer(&self, id: u64) -> bool {
         let mut guard = self.shared.lock();
         let st = &mut *guard;
-        let id = LayerId(id);
+        let id = st.doc.shown_of(LayerId(id));
         let Some(layer) = st.doc.layer(id).cloned() else { return false };
         if st.doc.is_locked(id) || layer.drawn_from_data() {
             return false;
@@ -199,7 +200,7 @@ impl CanvasSession {
     pub fn invert_layer(&self, id: u64) -> bool {
         let mut guard = self.shared.lock();
         let st = &mut *guard;
-        let id = LayerId(id);
+        let id = st.doc.shown_of(LayerId(id));
         if st.doc.is_locked(id) || st.doc.layer(id).is_none_or(|l| l.drawn_from_data()) {
             return false;
         }

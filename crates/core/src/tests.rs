@@ -29530,3 +29530,21 @@ fn a_timeline_exports_every_frame() {
     assert_eq!(u32::from_be_bytes(png[at + 4..at + 8].try_into().unwrap()), 4);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn a_track_is_one_row_in_the_layers_list() {
+    let Some((s, row)) = two_drawings() else { return };
+    let layers = s.layers();
+    assert_eq!(layers.len(), 1);
+    assert!(layers[0].id == row && layers[0].track && layers[0].current);
+    assert!(s.layer_thumbnail(row, 40).unwrap().rgba.chunks(4).any(|p| p[2] > 200 && p[3] > 100));
+    let options: Vec<_> = s.layer_options(row).into_iter().map(|o| o.option).collect();
+    assert!(options.contains(&crate::LayerOption::Fill));
+    assert!(!options.contains(&crate::LayerOption::Mask) && !options.contains(&crate::LayerOption::Flatten));
+    // filling the row fills the drawing it shows
+    s.set_color(0.0, 1.0, 0.0);
+    assert!(s.fill_layer(row));
+    assert_eq!(composite_at(&s, 38, 2), [0, 255, 0]);
+    s.timeline_seek(0);
+    assert_eq!(composite_at(&s, 38, 2), [255, 255, 255]);
+}
