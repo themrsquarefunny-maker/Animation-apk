@@ -4,7 +4,7 @@
 //! ([`AppCommand`]) and the app takes the queue on its next turn
 //! ([`crate::Plugins::take_commands`]), so nothing here knows how an app opens a panel or a tool.
 //!
-//! Names are only ever added. One renamed keeps its old name in [`ALIASES`]; `docs/plugins/
+//! Names are only ever added. One renamed keeps its old name in [`ALIASES`]; `fixtures/
 //! commands-1.txt` lists every name that has shipped, and a test fails if one stops resolving.
 
 use serde_json::Value;
@@ -312,7 +312,7 @@ mod tests {
 
     /// The names that have shipped, which must go on answering.
     fn shipped() -> Vec<String> {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/plugins/commands-1.txt");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/commands-1.txt");
         let text = std::fs::read_to_string(path).unwrap();
         text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(str::to_owned).collect()
     }

@@ -1098,10 +1098,10 @@ mod tests {
         assert!(unbase64("Zm9v*").is_none());
     }
 
-    /// The functions the language-neutral description (docs/plugins/procraft-plugin.wit) gives
+    /// The functions the language-neutral description (fixtures/procraft-plugin.wit) gives
     /// through `call`, as methods: `interface.function`, in snake_case.
     fn described() -> Vec<String> {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/plugins/procraft-plugin.wit");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/procraft-plugin.wit");
         let text = std::fs::read_to_string(path).unwrap();
         let mut methods = Vec::new();
         let mut interface = String::new();

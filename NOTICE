@@ -17,7 +17,7 @@ Stock brushes
   default brush type, its settings modelled on that type and every value moved by 1% to 3%, so
   each brush differs from the type it follows; distinctive names are replaced by names of our own.
   Their shapes and grains are drawn for ProCraft in code. No brush file, picture or preview from
-  elsewhere is included. See docs/stock-brushes.md.
+  elsewhere is included.
 
 Third-party material
 

@@ -13,7 +13,7 @@ network.
 The whole design is in [`docs/plugins/v2.md`](../docs/plugins/v2.md).
 
 **Other languages.** The interface is described once, language-neutrally, in WIT:
-[`docs/plugins/procraft-plugin.wit`](../docs/plugins/procraft-plugin.wit) (`procraft:plugin@1`).
+[`crates/core/fixtures/procraft-plugin.wit`](../crates/core/fixtures/procraft-plugin.wit) (`procraft:plugin@1`).
 Any language that builds a WebAssembly module can implement it through the small core ABI that
 file's header describes. A C header (`procraft_plugin.h`, for C, C++ and Zig) and a JavaScript and
 TypeScript path come next; see "Languages" in the design.
