@@ -90,8 +90,6 @@ mod keys;
 mod lasso_fill;
 #[cfg(test)]
 mod lasso_fill_tests;
-#[cfg(target_os = "ios")]
-mod layer;
 mod layer_bundle;
 mod layer_ops;
 mod layer_store;
@@ -126,9 +124,6 @@ mod psd_fit_tests;
 mod scroll;
 /// A picker plugin's picture compiled: whose it is, its code, the keys it reads its controls by.
 pub(crate) type PickerProgram = (String, Arc<str>, Option<Arc<[String]>>, Arc<procraft_gpu::PictureProgram>);
-#[cfg(test)]
-#[path = "desktop_trail_tests.rs"]
-mod desktop_trail_bench;
 #[cfg(test)]
 mod heavy_tests;
 #[cfg(test)]
@@ -165,7 +160,7 @@ mod quickshape_undo_tests;
 mod recolor;
 mod reference_view;
 mod reference_window;
-#[cfg(any(target_os = "android", target_os = "ios"))]
+#[cfg(target_os = "android")]
 mod render;
 mod reveal;
 #[cfg(test)]
@@ -215,9 +210,6 @@ mod view_look;
 mod watch_notes;
 #[cfg(target_os = "android")]
 mod window;
-// the iPad app's window is its layer: taken and drawn into as Android's is
-#[cfg(target_os = "ios")]
-use layer as window;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

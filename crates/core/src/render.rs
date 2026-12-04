@@ -10,11 +10,9 @@ use crate::Shared;
 use crate::frame::{configure, configure_with, screen_profile};
 use crate::frame_loop::Acquired;
 
-/// The window drawn into: Android's native window, or the iPad app's `CAMetalLayer`.
+/// The window drawn into: Android's native window.
 #[cfg(target_os = "android")]
 type Window = ndk::native_window::NativeWindow;
-#[cfg(target_os = "ios")]
-type Window = crate::layer::Layer;
 
 pub(crate) fn run(shared: Arc<Shared>, window: Window) {
     // a device lost while drawing: the lost canvas let go, a new device made (perhaps on OpenGL ES,
