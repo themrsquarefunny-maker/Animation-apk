@@ -139,6 +139,19 @@ pub fn current_frame(doc: &Document) -> Option<usize> {
     frames(doc).iter().position(|f| *f == id)
 }
 
+/// The onion skin `offset` frames away (negative: earlier).
+pub fn onion_look(a: &Animation, offset: i64) -> FrameLook {
+    let distance = offset.unsigned_abs();
+    let n = u64::from(a.onion_frames);
+    if distance == 0 || distance > n {
+        return FrameLook::Hidden;
+    }
+    // the nearest at the set opacity squared (60% shows at 36%), fading to nothing past the furthest
+    let fade = 1.0 - (distance - 1) as f32 / n as f32;
+    let color = if offset < 0 { a.before } else { a.after };
+    FrameLook::Onion { color, opacity: a.onion_opacity * a.onion_opacity * fade }
+}
+
 /// How frame `index` of `count` shows with frame `current` the one drawn on (or, `playing`, the
 /// one played: no onion skins then).
 pub fn look(a: &Animation, index: usize, count: usize, current: usize, playing: bool) -> FrameLook {
@@ -153,15 +166,7 @@ pub fn look(a: &Animation, index: usize, count: usize, current: usize, playing: 
     if playing {
         return FrameLook::Hidden;
     }
-    let distance = index.abs_diff(current);
-    let n = a.onion_frames as usize;
-    if distance == 0 || distance > n {
-        return FrameLook::Hidden;
-    }
-    // the nearest at the set opacity squared (60% shows at 36%), fading to nothing past the furthest
-    let fade = 1.0 - (distance - 1) as f32 / n as f32;
-    let color = if index < current { a.before } else { a.after };
-    FrameLook::Onion { color, opacity: a.onion_opacity * a.onion_opacity * fade }
+    onion_look(a, index as i64 - current as i64)
 }
 
 #[cfg(test)]

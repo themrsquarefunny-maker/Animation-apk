@@ -10542,9 +10542,12 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         val a = animation ?: return
         // the timeline's places that play, in order, each frame as often as it is held (the shared
         // core's): a background or foreground frame shows with each, never on its own
-        val places = s.animationSequence().map { it.toInt() }
-        val order = s.animationPlayedPlaces().map { it.toInt() }.filter { it in places.indices }
+        // a timeline plays its frames; else the places, each frame as often as held
+        val length = timeline?.length?.toInt()
+        val places = length?.let { (0 until it).toList() } ?: s.animationSequence().map { it.toInt() }
+        val order = length?.let { places } ?: s.animationPlayedPlaces().map { it.toInt() }.filter { it in places.indices }
         if (order.isEmpty()) return
+        timelineMenu = null
         animationSettingsOpen = false
         frameOptionsOpen = false
         playJob?.cancel()
@@ -10589,6 +10592,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
                 playRound++
                 session?.setPlayFrame(null)
             }
+            if (timeline != null) refreshTimeline()
         }
     }
 

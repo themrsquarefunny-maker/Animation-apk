@@ -11334,7 +11334,7 @@ fn a_group_frame_shows_the_layers_showing_in_it() {
 fn an_animation_opened_says_its_frames_pictures_are_not_ready_until_its_canvas_is_then_gives_them() {
     // #445: the timeline asked for its frames' pictures as the artwork opened, before its canvas
     // was made, took the answer for none and stayed blank until the layers next changed
-    let Some(s) = four_frames(false, false) else { return };
+    let Some(s) = four_pages() else { return };
     let dir = std::env::temp_dir().join(format!("procraft-frames-open-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     s.save(dir.to_string_lossy().into_owned()).unwrap();
@@ -11394,9 +11394,11 @@ fn playing_an_animation_draws_each_frame_within_its_time() {
     let Some(s) = session(2048, 1600) else { return };
     s.set_brush_size(0.6);
     const FRAMES: u32 = 12;
+    assert!(s.set_animation_assist(true));
     for k in 0..FRAMES {
         if k > 0 {
-            s.add_layer();
+            let row = s.timeline().unwrap().rows[0].id;
+            assert_eq!(s.timeline_new_drawing(row, k, false), crate::DrawingAdded::Done);
         }
         s.set_color(k as f32 / FRAMES as f32, 0.3, 1.0 - k as f32 / FRAMES as f32);
         let x = 200.0 + 100.0 * k as f32;
@@ -11406,7 +11408,6 @@ fn playing_an_animation_draws_each_frame_within_its_time() {
         );
         s.stroke_end(vec![]);
     }
-    assert!(s.set_animation_assist(true));
     let gpu = s.shared.lock().gpu.clone().unwrap();
     let view = window_view(&s, 1600);
     let draw = || {
@@ -11433,12 +11434,11 @@ fn playing_an_animation_draws_each_frame_within_its_time() {
         draw();
     }
     let still = (0..10).map(|_| draw()).max().unwrap_or_default();
-    let sequence = s.animation_sequence();
     let mut times = Vec::new();
     for round in 0..3 {
-        for slot in s.animation_played_places() {
+        for frame in 0..FRAMES {
             let started = Instant::now();
-            s.set_play_frame(Some(sequence[slot as usize]));
+            s.set_play_frame(Some(frame));
             draw();
             if round > 0 {
                 times.push(started.elapsed());
@@ -11489,35 +11489,6 @@ fn the_studio_edits_either_part_of_a_dual_brush_and_a_cancel_puts_back_both() {
     assert_eq!(spacing(), second);
     assert_eq!(s.studio_combine_mode(), was);
     s.studio_end(false);
-}
-
-#[test]
-fn a_held_frame_splits_where_it_is_chosen_and_loses_a_place_on_delete() {
-    let Some(s) = session(40, 40) else { return };
-    s.add_layer();
-    assert!(s.set_animation_assist(true));
-    let first = s.animation_frames()[0];
-    assert!(s.change_frame_hold(first, 2, false));
-    assert!(s.change_frame_hold(first, 3, true));
-    assert_eq!(s.animation_sequence(), vec![0, 0, 0, 0, 1]);
-    // one step for the whole drag
-    s.undo();
-    assert_eq!(s.frame_hold(first), 0);
-    s.redo();
-    assert_eq!(s.frame_hold(first), 3);
-    // the second held place: the frame keeps one, the copy holds the one after, and is current
-    assert!(s.split_held_frame(first, 4).is_none());
-    let copy = s.split_held_frame(first, 2).unwrap();
-    assert_eq!(s.animation_sequence(), vec![0, 0, 1, 1, 2]);
-    assert_eq!((s.frame_hold(first), s.frame_hold(copy)), (1, 1));
-    assert_eq!(s.animation_frames()[1], copy);
-    assert_eq!(s.current_frame(), Some(1));
-    s.undo();
-    assert_eq!(s.animation_sequence(), vec![0, 0, 0, 0, 1]);
-    assert!(s.drop_held_frame(first));
-    assert_eq!(s.animation_sequence(), vec![0, 0, 0, 1]);
-    s.undo();
-    assert_eq!(s.frame_hold(first), 3);
 }
 
 /// Preview's picture is made as large as it shows fitted on the screen: each screen pixel has one
@@ -11740,193 +11711,21 @@ fn layers_export_as_animations() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
-#[test]
-fn animation_assist_shows_onion_skins_and_plays() {
-    let Some(s) = session(40, 40) else { return };
-    s.set_brush_size(0.6);
-    s.set_color(1.0, 0.0, 0.0);
-    s.stroke_begin(PointerKind::Finger, vec![sample(20.0, 20.0, 0.0)]);
-    s.stroke_end(vec![]);
-    let second = s.add_layer();
-    s.set_color(0.0, 0.0, 1.0);
-    s.stroke_begin(PointerKind::Finger, vec![sample(20.0, 20.0, 0.0)]);
-    s.stroke_end(vec![]);
-    assert!(s.animation_settings().is_none());
-    assert!(s.set_animation_assist(true));
-    assert_eq!(s.animation_settings().unwrap().fps, 15);
-    assert_eq!(s.animation_frames().len(), 2);
-    assert_eq!(s.current_frame(), Some(1));
-    // drawing on the second frame, the first shows under it as an onion skin; playing the first,
-    // only it shows
-    s.set_play_frame(Some(0));
-    {
-        let mut st = s.shared.lock();
-        let st = &mut *st;
-        let (canvas, gpu) = (st.canvas.as_mut().unwrap(), st.gpu.as_ref().unwrap());
-        canvas.render(gpu, &mut st.doc, None);
-        let rgba = canvas.read_composite(gpu).unwrap();
-        let i = (20 * 40 + 20) * 4;
-        assert!(rgba[i] > 200 && rgba[i + 2] < 60, "the first frame alone: red");
-    }
-    s.set_play_frame(None);
-    let mut settings = s.animation_settings().unwrap();
-    settings.fps = 99;
-    s.set_animation_settings(settings);
-    assert_eq!(s.animation_settings().unwrap().fps, 60);
-    s.set_frame_hold(second, 2);
-    assert_eq!(s.frame_hold(second), 2);
-    assert!(s.set_animation_assist(false));
-    assert!(s.animation_settings().is_none());
-}
-
-/// Where the four frames of [`four_frames`] have their dots, on its 120 canvas.
-const FRAME_DOTS: [(u32, u32); 4] = [(30, 30), (90, 30), (30, 90), (90, 90)];
-
-/// Four frames (bottom first), each a dot of its own colour in a corner of its own, Animation
-/// Assist on, with a background or a foreground frame or neither.
-fn four_frames(background: bool, foreground: bool) -> Option<std::sync::Arc<CanvasSession>> {
+/// Four pages, each a dot of its own colour in a corner of its own.
+fn four_pages() -> Option<std::sync::Arc<CanvasSession>> {
     let s = session(120, 120)?;
     s.set_brush_size(0.2);
-    let colours = [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), (1.0, 1.0, 0.0)];
-    for (k, ((x, y), (r, g, b))) in FRAME_DOTS.into_iter().zip(colours).enumerate() {
+    let dots = [(30.0, 30.0), (90.0, 30.0), (30.0, 90.0), (90.0, 90.0)];
+    for (k, (x, y)) in dots.into_iter().enumerate() {
         if k > 0 {
             s.add_layer();
         }
-        s.set_color(r, g, b);
-        s.stroke_begin(PointerKind::Finger, vec![sample(x as f32, y as f32, 0.0)]);
+        s.set_color(1.0, 0.0, 0.0);
+        s.stroke_begin(PointerKind::Finger, vec![sample(x, y, 0.0)]);
         s.stroke_end(vec![]);
     }
-    assert!(s.set_animation_assist(true));
-    let mut a = s.animation_settings().unwrap();
-    a.background = background;
-    a.foreground = foreground;
-    s.set_animation_settings(a);
+    assert!(s.set_page_assist(true));
     Some(s)
-}
-
-/// Which of [`four_frames`]' dots straight RGBA `rgba`, `side` pixels across, shows over the
-/// white background.
-fn dots_in(rgba: &[u8], side: u32) -> [bool; 4] {
-    FRAME_DOTS.map(|(x, y)| {
-        let i = ((y * side / 120 * side + x * side / 120) * 4) as usize;
-        rgba[i..i + 3].iter().any(|c| *c < 128)
-    })
-}
-
-/// Which of [`four_frames`]' dots the canvas shows.
-fn frame_dots_shown(s: &CanvasSession) -> [bool; 4] {
-    let mut guard = s.shared.lock();
-    let st = &mut *guard;
-    let (canvas, gpu) = (st.canvas.as_mut().unwrap(), st.gpu.as_ref().unwrap());
-    canvas.render(gpu, &mut st.doc, None);
-    dots_in(&canvas.read_composite(gpu).unwrap(), 120)
-}
-
-/// The dots of the frames each place shows while playing, frame `k` played.
-fn with_frame(still: [bool; 4], k: usize) -> [bool; 4] {
-    let mut dots = still;
-    dots[k] = true;
-    dots
-}
-
-/// The dots each place of [`four_frames`] shows, place after place.
-type PlacesDots = Vec<[bool; 4]>;
-
-/// Plays `s` through on the canvas (as the apps do), and writes it as a GIF and an animated PNG:
-/// the dots each place shows, from the canvas, the frames, the GIF and the PNG's frame count.
-fn played_dots(s: &CanvasSession, name: &str) -> (PlacesDots, PlacesDots, PlacesDots, u32) {
-    let sequence = s.animation_sequence();
-    let canvas = s
-        .animation_played_places()
-        .into_iter()
-        .map(|slot| {
-            s.set_play_frame(Some(sequence[slot as usize]));
-            frame_dots_shown(s)
-        })
-        .collect();
-    s.set_play_frame(None);
-    let frames = s
-        .animation_play_order()
-        .into_iter()
-        .map(|i| {
-            let f = s.animation_frame(i, false, 0).unwrap();
-            dots_in(&f.rgba, f.width)
-        })
-        .collect();
-    let dir = std::env::temp_dir().join(format!("procraft-{name}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let gif_path = dir.join("a.gif");
-    s.export_gif(gif_path.to_string_lossy().into_owned(), 0, 15.0, false, true, false).unwrap();
-    let mut gif = Vec::new();
-    procraft_engine::gif::frames(&std::fs::read(&gif_path).unwrap(), |rgba, _| {
-        gif.push(dots_in(rgba, 120));
-        true
-    });
-    let png_path = dir.join("a.png");
-    s.export_apng(png_path.to_string_lossy().into_owned(), 0, 15.0, false).unwrap();
-    let png = std::fs::read(&png_path).unwrap();
-    let at = png.windows(4).position(|w| w == b"acTL").unwrap();
-    let png_frames = u32::from_be_bytes(png[at + 4..at + 8].try_into().unwrap());
-    std::fs::remove_dir_all(&dir).ok();
-    (canvas, frames, gif, png_frames)
-}
-
-#[test]
-fn a_background_frame_shows_under_every_frame_and_never_plays_alone() {
-    let Some(s) = four_frames(true, false) else { return };
-    let ids = s.animation_frames();
-    // held, it holds no places that play; the second frame held one more
-    s.set_frame_hold(ids[0], 2);
-    s.set_frame_hold(ids[2], 1);
-    // the timeline keeps its card (its options turn it off), but three frames play
-    assert_eq!(ids.len(), 4);
-    assert_eq!(s.animation_sequence(), vec![0, 0, 0, 1, 2, 2, 3]);
-    assert_eq!(s.animation_played_places(), vec![3, 4, 5, 6]);
-    assert_eq!(s.animation_frame_count(), 3);
-    assert_eq!(s.animation_play_order(), vec![0, 1, 1, 2]);
-    assert!(s.animation_frame(3, false, 0).is_none());
-    // frames 1 to 3 each over the background, as played, as drawn for a video, and as exported
-    let back = [true, false, false, false];
-    let want: Vec<[bool; 4]> = [1, 2, 2, 3].map(|k| with_frame(back, k)).to_vec();
-    let (canvas, frames, gif, png) = played_dots(&s, "background");
-    assert_eq!(canvas, want, "played on the canvas");
-    assert_eq!(frames, want, "the frames a video is made of");
-    assert_eq!(gif, want, "the GIF");
-    assert_eq!(png, 4, "the animated PNG's frames");
-    // turned off, it plays as a frame again
-    let mut a = s.animation_settings().unwrap();
-    a.background = false;
-    s.set_animation_settings(a);
-    assert_eq!(s.animation_frame_count(), 4);
-    assert_eq!(s.animation_played_places(), vec![0, 1, 2, 3, 4, 5, 6]);
-    assert_eq!(s.animation_play_order(), vec![0, 0, 0, 1, 2, 2, 3]);
-}
-
-#[test]
-fn a_foreground_frame_shows_over_every_frame_and_never_plays_alone() {
-    let Some(s) = four_frames(false, true) else { return };
-    assert_eq!(s.animation_sequence(), vec![0, 1, 2, 3]);
-    assert_eq!(s.animation_played_places(), vec![0, 1, 2]);
-    assert_eq!(s.animation_frame_count(), 3);
-    assert_eq!(s.animation_play_order(), vec![0, 1, 2]);
-    let front = [false, false, false, true];
-    let want: Vec<[bool; 4]> = [0, 1, 2].map(|k| with_frame(front, k)).to_vec();
-    let (canvas, frames, gif, png) = played_dots(&s, "foreground");
-    assert_eq!(canvas, want, "played on the canvas");
-    assert_eq!(frames, want, "the frames a video is made of");
-    assert_eq!(gif, want, "the GIF");
-    assert_eq!(png, 3, "the animated PNG's frames");
-}
-
-#[test]
-fn with_a_background_and_a_foreground_frame_the_frames_between_play() {
-    let Some(s) = four_frames(true, true) else { return };
-    assert_eq!(s.animation_played_places(), vec![1, 2]);
-    assert_eq!(s.animation_frame_count(), 2);
-    let ends = [true, false, false, true];
-    let want: Vec<[bool; 4]> = [1, 2].map(|k| with_frame(ends, k)).to_vec();
-    let (canvas, frames, gif, png) = played_dots(&s, "both-ends");
-    assert_eq!((canvas, frames, gif, png), (want.clone(), want.clone(), want, 2));
 }
 
 #[test]
@@ -29636,4 +29435,65 @@ fn no_room_for_a_drawing_says_so() {
     };
     assert_eq!(s.timeline_new_drawing(row, 4, false), crate::DrawingAdded::NoRoom);
     assert_eq!(s.shared.lock().doc.layers().len(), layers);
+}
+
+fn composite_at(s: &CanvasSession, x: usize, y: usize) -> [u8; 3] {
+    let mut guard = s.shared.lock();
+    let st = &mut *guard;
+    let (canvas, gpu) = (st.canvas.as_mut().unwrap(), st.gpu.as_ref().unwrap());
+    canvas.render(gpu, &mut st.doc, None);
+    let rgba = canvas.read_composite(gpu).unwrap();
+    let i = (y * 40 + x) * 4;
+    [rgba[i], rgba[i + 1], rgba[i + 2]]
+}
+
+/// A red dot on frame 0, a blue one elsewhere on frame 1.
+fn two_drawings() -> Option<(std::sync::Arc<CanvasSession>, u64)> {
+    let s = session(40, 40)?;
+    assert!(s.set_animation_assist(true));
+    s.set_color(1.0, 0.0, 0.0);
+    dot(&s, 10.0, 10.0);
+    let row = s.timeline().unwrap().rows[0].id;
+    assert_eq!(s.timeline_new_drawing(row, 1, false), crate::DrawingAdded::Done);
+    let row = s.timeline().unwrap().rows[0].id;
+    s.set_color(0.0, 0.0, 1.0);
+    dot(&s, 30.0, 30.0);
+    Some((s, row))
+}
+
+#[test]
+fn onion_skins_show_neighbouring_drawings_and_playing_shows_none() {
+    let Some((s, row)) = two_drawings() else { return };
+    assert_eq!(composite_at(&s, 10, 10), [255, 255, 255], "onion off");
+    s.timeline_set_row_onion(row, true);
+    let faint = composite_at(&s, 10, 10);
+    assert!(faint[0] > 240 && faint[1] > 100 && faint[1] < 220, "a faint red: {faint:?}");
+    s.set_play_frame(Some(1));
+    assert_eq!(composite_at(&s, 10, 10), [255, 255, 255]);
+    assert!(composite_at(&s, 30, 30)[0] < 60);
+    s.set_play_frame(Some(0));
+    assert!(composite_at(&s, 10, 10)[1] < 60);
+    s.set_play_frame(None);
+    assert_eq!(s.timeline().unwrap().frame, 1);
+    assert!(composite_at(&s, 30, 30)[0] < 60);
+}
+
+#[test]
+fn a_save_during_playback_reopens_consistent() {
+    let Some((s, _)) = two_drawings() else { return };
+    s.set_play_frame(Some(0));
+    let dir = std::env::temp_dir().join(format!("procraft-timeline-open-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    s.save(dir.to_string_lossy().into_owned()).unwrap();
+    let opened = CanvasSession::open(dir.to_string_lossy().into_owned()).unwrap();
+    {
+        let st = opened.shared.lock();
+        let frame = st.doc.animation.as_ref().unwrap().frame;
+        let row = st.doc.members(None)[0];
+        let shown: Vec<_> =
+            st.doc.drawings(row).into_iter().filter(|(_, id)| st.doc.layer(*id).unwrap().visible).map(|(_, id)| id).collect();
+        assert_eq!(shown, vec![st.doc.drawing_at(row, frame).unwrap()]);
+    }
+    drop(opened);
+    let _ = std::fs::remove_dir_all(&dir);
 }

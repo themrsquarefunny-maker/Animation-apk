@@ -12690,14 +12690,29 @@ impl Canvas {
         self.caches = Some(caches);
     }
 
+    /// How drawing `id` shows as an onion skin, none while playing.
+    fn onion_of(&self, doc: &Document, id: LayerId) -> Option<FrameLook> {
+        let a = doc.animation.as_ref().filter(|a| !a.pages && self.play_frame.is_none())?;
+        Some(animation::onion_look(a, doc.onion_offset(id)?)).filter(|l| *l != FrameLook::Hidden)
+    }
+
     /// With Animation Assist on (and nothing else under way), the layers of the frames shown: the
     /// current (or played) one, its onion skins, and a background or foreground frame.
     fn shown_frames(&self, doc: &Document) -> Option<HashSet<LayerId>> {
-        let a = doc.animation.as_ref().filter(|a| a.pages)?;
+        let a = doc.animation.as_ref()?;
         let busy =
             self.transforming.is_some() || self.liquify.is_some() || self.pencil.is_some() || self.held.is_some();
         if busy || self.smudge.is_some() {
             return None;
+        }
+        // a timeline: all but the drawings neither shown nor skinned
+        if !a.pages {
+            let hidden = |id: LayerId| {
+                doc.track_of(id).is_some()
+                    && doc.layer(id).is_some_and(|l| !l.visible)
+                    && self.onion_of(doc, id).is_none()
+            };
+            return Some(doc.pixel_layer_ids().filter(|id| !hidden(*id)).collect());
         }
         let frames = animation::frames(doc);
         let focus = self.play_frame.or_else(|| animation::current_frame(doc))?;
@@ -13514,6 +13529,13 @@ impl Canvas {
                 continue;
             }
             let Some(look) = look_of(id) else { continue };
+            // a timeline's onion skin: a hidden drawing shown faintly
+            if let Some(FrameLook::Onion { color, opacity }) = self.onion_of(doc, id) {
+                let ghost = Layer { visible: true, ..layer.clone() };
+                let look = Look { tint: [color[0], color[1], color[2], 1.0], opacity };
+                self.composite_layer(gpu, doc, encoder, uniforms, rect, &ghost, look, CLIP_NONE, stack, current);
+                continue;
+            }
             match layer.kind {
                 LayerKind::Mask => {}
                 // what is below it through its filter (it is no base: it has no paint)

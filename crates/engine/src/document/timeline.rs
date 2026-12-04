@@ -85,6 +85,17 @@ impl Document {
         }
     }
 
+    /// Drawings before (negative) or after the shown one, with onion on.
+    pub fn onion_offset(&self, drawing: LayerId) -> Option<i64> {
+        let track = self.track_of(drawing).filter(|t| self.layer(*t).is_some_and(|l| l.onion))?;
+        let starts = self.drawings(track);
+        let at = starts.iter().position(|(_, id)| *id == drawing)? as i64;
+        let playhead = self.playhead();
+        // none showing yet: the first is one ahead
+        let shown = starts.partition_point(|(s, _)| *s <= playhead) as i64 - 1;
+        (at != shown).then_some(at - shown)
+    }
+
     pub fn can_animate(&self, row: LayerId) -> bool {
         self.is_track(row)
             || self.track_of(row).is_none()
@@ -454,5 +465,17 @@ mod tests {
         assert_eq!(d.timeline_length(), 10);
         d.set_length(1);
         assert_eq!(d.timeline_length(), 3);
+    }
+
+    #[test]
+    fn onion_offsets_count_drawings_not_frames() {
+        let (mut d, a) = animated();
+        let b = d.add_drawing(a, 5).unwrap();
+        let row = d.row_of(b);
+        let e = d.add_drawing(row, 9).unwrap();
+        d.seek(6);
+        assert_eq!(d.onion_offset(a), None);
+        d.set_row_onion(row, true);
+        assert_eq!((d.onion_offset(a), d.onion_offset(b), d.onion_offset(e)), (Some(-1), None, Some(1)));
     }
 }

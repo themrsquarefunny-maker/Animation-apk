@@ -490,8 +490,25 @@ impl CanvasSession {
     pub fn set_play_frame(&self, frame: Option<u32>) {
         let mut guard = self.shared.lock();
         let st = &mut *guard;
+        // a timeline plays by moving its playhead
+        if st.doc.timeline_on() {
+            let at = st.doc.animation.as_ref().map(|a| a.frame);
+            let to = match frame {
+                Some(f) => {
+                    st.play_resume = st.play_resume.or(at);
+                    Some(f)
+                }
+                None => st.play_resume.take(),
+            };
+            if let Some(to) = to {
+                st.finish_stroke();
+                st.settle();
+                st.doc.seek(to);
+            }
+        }
         if let Some(c) = st.canvas.as_mut() {
             c.set_play_frame(frame.and_then(|f| usize::try_from(f).ok()));
+            c.invalidate();
         }
         self.shared.frame(st);
     }
