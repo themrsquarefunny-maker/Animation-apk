@@ -456,6 +456,9 @@ impl CanvasSession {
             foreground: s.foreground,
             holds: std::mem::take(&mut a.holds),
             pages: a.pages,
+            frame: a.frame,
+            length: a.length,
+            auto_key: a.auto_key,
         }
         .repaired();
         if let Some(c) = st.canvas.as_mut() {

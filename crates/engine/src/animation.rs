@@ -43,6 +43,12 @@ pub struct Animation {
     pub holds: Vec<(LayerId, u32)>,
     /// Page Assist: the frames are pages, one shown at a time (no onion skins, no playing).
     pub pages: bool,
+    /// The timeline's playhead.
+    pub frame: u32,
+    /// The timeline's frames, at least to the last drawing.
+    pub length: u32,
+    /// Painting a held frame starts a new drawing.
+    pub auto_key: bool,
 }
 
 impl Default for Animation {
@@ -59,6 +65,9 @@ impl Default for Animation {
             foreground: false,
             holds: Vec::new(),
             pages: false,
+            frame: 0,
+            length: 0,
+            auto_key: false,
         }
     }
 }

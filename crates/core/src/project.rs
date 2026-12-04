@@ -3336,6 +3336,9 @@ pub fn import_pages(
             plugin: None,
             filter: None,
             marks: Default::default(),
+            track: false,
+            start: 0,
+            onion: false,
         });
     }
     let mut doc = Document::from_layers(w, h, layers, LayerId(1));

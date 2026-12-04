@@ -653,6 +653,9 @@ fn add_item(
                 plugin: None,
                 filter: None,
                 marks: Default::default(),
+                track: false,
+                start: 0,
+                onion: false,
             });
         }
         _ => {
@@ -687,6 +690,9 @@ fn add_item(
                 plugin: None,
                 filter: None,
                 marks: Default::default(),
+                track: false,
+                start: 0,
+                onion: false,
             });
             if !uuid.is_empty() {
                 pixels.push((lid, canvas.pixels(&uuid, 4, 0)?));
@@ -713,6 +719,9 @@ fn add_item(
                     plugin: None,
                     filter: None,
                     marks: Default::default(),
+                    track: false,
+                    start: 0,
+                    onion: false,
                 });
                 if let Some(m) = mask.string("UUID") {
                     // a mask stores only the tiles painted on: the rest shows the layer

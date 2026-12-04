@@ -1312,6 +1312,9 @@ fn paint_layer(id: LayerId, name: String, parent: Option<LayerId>) -> Layer {
         plugin: None,
         filter: None,
         marks: Default::default(),
+        track: false,
+        start: 0,
+        onion: false,
     }
 }
 

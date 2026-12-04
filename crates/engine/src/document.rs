@@ -7,6 +7,9 @@ use std::collections::BTreeMap;
 #[serde(transparent)]
 pub struct LayerId(pub u64);
 
+mod timeline;
+pub use timeline::Removal;
+
 /// How a layer combines with what is below it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum BlendMode {
@@ -440,6 +443,15 @@ pub struct Layer {
     /// and undone with it, gone with it, and kept as they are while their plugin is off or gone.
     #[serde(default, deserialize_with = "or_default", skip_serializing_if = "BTreeMap::is_empty")]
     pub marks: BTreeMap<String, i64>,
+    /// A group whose layers are drawings on the timeline.
+    #[serde(default)]
+    pub track: bool,
+    /// The frame a drawing shows from.
+    #[serde(default)]
+    pub start: u32,
+    /// Onion skins show for this row.
+    #[serde(default)]
+    pub onion: bool,
 }
 
 /// What makes a layer a filter layer: the filter it runs over what is below it, as
@@ -557,6 +569,9 @@ impl Layer {
             plugin: None,
             filter: None,
             marks: BTreeMap::new(),
+            track: false,
+            start: 0,
+            onion: false,
         }
     }
 
@@ -2239,7 +2254,7 @@ impl Document {
                 at = self.group_of(a);
             }
         }
-        self.tidy();
+        self.repair_tracks();
         if self.paint_count() == 0 {
             self.add_layer();
         }
