@@ -22,8 +22,7 @@ foreground the brush and its glow, the monochrome layer the brush alone (for the
 
 ## Provenance
 
-Original work, drawn in code by `tools/app-icon/make_icon.py` (Pillow), which writes every size
-below. MIT OR Apache-2.0, like the code.
+Original work, drawn in code. MIT OR Apache-2.0, like the code.
 
 ## Files
 
@@ -37,8 +36,3 @@ below. MIT OR Apache-2.0, like the code.
 
 The `res/` paths are under `android/app/src/main/`.
 
-## Regenerate
-
-```
-python tools/app-icon/make_icon.py
-```
