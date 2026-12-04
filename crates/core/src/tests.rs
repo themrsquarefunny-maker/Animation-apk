@@ -11625,6 +11625,7 @@ fn a_saved_animation_can_be_drawn_with_no_window() {
     s.save(path.clone()).unwrap();
     assert!(!crate::artwork_plays(path.clone()), "not animated");
     assert!(s.set_animation_assist(true));
+    s.timeline_set_length(2);
     s.save(path.clone()).unwrap();
     assert!(crate::artwork_plays(path.clone()));
     let opened = CanvasSession::open(path).unwrap();
@@ -21647,7 +21648,11 @@ fn an_inbetween_frame_goes_between_a_frame_and_the_next_as_a_plugin_draws_it() {
     use procraft_engine::document::LayerId;
     let Some(s) = session(64, 64) else { return };
     assert!(s.set_animation_assist(true));
-    let (a, b) = (s.add_frame(), s.add_frame());
+    let a = s.layers()[0].id;
+    let row = s.timeline().unwrap().rows[0].id;
+    assert_eq!(s.timeline_new_drawing(row, 2, false), crate::DrawingAdded::Done);
+    let row = s.timeline().unwrap().rows[0].id;
+    let b = s.timeline().unwrap().rows[0].drawings[1].layer;
     // a white square on each, at the left and at the right
     let square = |x: usize| {
         let mut out = vec![0u8; 64 * 64 * 4];
@@ -21689,15 +21694,18 @@ fn an_inbetween_frame_goes_between_a_frame_and_the_next_as_a_plugin_draws_it() {
     // the last frame has no next
     assert_eq!(s.add_inbetween(b), None);
     let made = s.add_inbetween(a).unwrap();
-    let frames = s.animation_frames();
-    let at = frames.iter().position(|f| *f == a).unwrap();
-    assert_eq!(&frames[at..at + 3], &[a, made, b]);
+    let drawings = |s: &CanvasSession| -> Vec<(u32, u64)> {
+        s.timeline().unwrap().rows.iter().find(|r| r.id == row).unwrap().drawings.iter().map(|d| (d.start, d.layer)).collect()
+    };
+    assert_eq!(drawings(&s), vec![(0, a), (1, made), (2, b)]);
+    // no free frame left between them
+    assert_eq!(s.add_inbetween(a), None);
     let pixels = s.shared.lock().layer_pixels(LayerId(made)).unwrap();
     let alpha = |x: usize, y: usize| pixels[(y * 64 + x) * 4 + 3];
     assert_eq!((alpha(28, 28), alpha(8, 28), alpha(48, 28)), (255, 0, 0), "the square halfway");
     // one undo takes it back
     s.undo();
-    assert!(!s.animation_frames().contains(&made));
+    assert_eq!(drawings(&s), vec![(0, a), (2, b)]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -29496,4 +29504,29 @@ fn a_save_during_playback_reopens_consistent() {
     }
     drop(opened);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_timeline_exports_every_frame() {
+    let Some(s) = session(40, 40) else { return };
+    assert!(s.set_animation_assist(true));
+    dot(&s, 10.0, 10.0);
+    let row = s.timeline().unwrap().rows[0].id;
+    assert_eq!(s.timeline_new_drawing(row, 2, false), crate::DrawingAdded::Done);
+    dot(&s, 30.0, 30.0);
+    s.timeline_set_length(4);
+    s.timeline_seek(1);
+    assert_eq!(s.animation_frame_count(), 4);
+    assert_eq!(s.animation_play_order(), vec![0, 1, 2, 3]);
+    let f: Vec<Vec<u8>> = (0..4).map(|i| s.animation_frame(i, false, 0).unwrap().rgba).collect();
+    assert!(f[0] == f[1] && f[1] != f[2] && f[2] == f[3]);
+    assert_eq!(s.timeline().unwrap().frame, 1);
+    let dir = std::env::temp_dir().join(format!("procraft-timeline-export-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let png_path = dir.join("a.png");
+    s.export_apng(png_path.to_string_lossy().into_owned(), 0, 15.0, false).unwrap();
+    let png = std::fs::read(&png_path).unwrap();
+    let at = png.windows(4).position(|w| w == b"acTL").unwrap();
+    assert_eq!(u32::from_be_bytes(png[at + 4..at + 8].try_into().unwrap()), 4);
+    std::fs::remove_dir_all(&dir).ok();
 }

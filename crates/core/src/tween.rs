@@ -3,7 +3,7 @@
 //! the frame between is drawn is all the plugin's.
 
 use procraft_engine::animation;
-use procraft_engine::document::{LayerId, LayerKind};
+use procraft_engine::document::{Document, LayerId, LayerKind};
 use procraft_engine::geom::IRect;
 
 use crate::CanvasSession;
@@ -26,8 +26,7 @@ impl CanvasSession {
         let (next, within, from_this, from_next) = {
             let mut guard = self.shared.lock();
             let st = &mut *guard;
-            let frames = animation::frames(&st.doc);
-            let next = frames.iter().position(|f| *f == this).and_then(|i| frames.get(i + 1)).copied()?;
+            let (next, _) = following(&st.doc, this)?;
             let one_layer = |l: LayerId| st.doc.layer(l).is_some_and(|l| l.kind == LayerKind::Paint);
             if !one_layer(this) || !one_layer(next) || !st.doc.has_room(1) {
                 return None;
@@ -46,16 +45,21 @@ impl CanvasSession {
         let mut guard = self.shared.lock();
         let st = &mut *guard;
         // the frames as they were read (an undo or a change meanwhile: nothing made)
-        let frames = animation::frames(&st.doc);
-        let still = frames.iter().position(|f| *f == this).and_then(|i| frames.get(i + 1)) == Some(&next);
-        if !still || !st.doc.has_room(1) {
+        let (still, between) = following(&st.doc, this)?;
+        if still != next || !st.doc.has_room(1) {
             return None;
         }
         let before = st.doc.clone();
-        st.doc.set_current(this);
-        let made = st.doc.add_layer();
-        let n = animation::frames(&st.doc).len();
-        st.doc.rename(made, &format!("Frame {n}"));
+        let made = match between {
+            Some(frame) => st.doc.add_drawing(st.doc.row_of(this), frame)?,
+            None => {
+                st.doc.set_current(this);
+                let made = st.doc.add_layer();
+                let n = animation::frames(&st.doc).len();
+                st.doc.rename(made, &format!("Frame {n}"));
+                made
+            }
+        };
         if let Some(canvas) = st.canvas.as_mut() {
             canvas.name_next_step("in-between");
             canvas.write_layer_parts_and_document(vec![(made, within, part)], before);
@@ -64,4 +68,17 @@ impl CanvasSession {
         self.shared.frame(st);
         Some(made.0)
     }
+}
+
+/// The frame after `this`, and on a timeline the free place between.
+fn following(doc: &Document, this: LayerId) -> Option<(LayerId, Option<u32>)> {
+    if doc.timeline_on() {
+        let drawings = doc.drawings(doc.row_of(this));
+        let at = drawings.iter().position(|(_, id)| *id == this)?;
+        let (&(from, _), &(to, next)) = (drawings.get(at)?, drawings.get(at + 1)?);
+        return (to - from >= 2).then(|| (next, Some(from + (to - from) / 2)));
+    }
+    let frames = animation::frames(doc);
+    let next = frames.iter().position(|f| *f == this).and_then(|i| frames.get(i + 1)).copied()?;
+    Some((next, None))
 }

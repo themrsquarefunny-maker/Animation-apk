@@ -10492,10 +10492,19 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     /** A plugin's In-between: a frame drawn between this frame and the next by the plugin (off the main thread: it takes a moment), made current. */
     fun addInbetween() {
         frameOptionsOpen = false
-        val layer = currentFrameLayer() ?: return
+        inbetween(currentFrameLayer()?.id ?: return)
+    }
+
+    /** A timeline's in-between: after the drawing [row] holds at [frame]. */
+    fun addInbetween(row: ULong, frame: Int) {
+        val held = timeline?.rows?.firstOrNull { it.id == row }?.drawings?.lastOrNull { it.start.toInt() <= frame }
+        inbetween(held?.layer ?: return)
+    }
+
+    private fun inbetween(layer: ULong) {
         val s = session ?: return
         viewModelScope.launch {
-            val made = withContext(Dispatchers.Default) { s.addInbetween(layer.id) }
+            val made = withContext(Dispatchers.Default) { s.addInbetween(layer) }
             if (made == null) message = "An in-between goes between two frames of one layer each, with something drawn." else layerChange { }
         }
     }

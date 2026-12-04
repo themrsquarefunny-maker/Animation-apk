@@ -178,6 +178,10 @@ pub fn read(bytes: &[u8]) -> Result<Imported, ReadError> {
         // the layers are listed top first: the first item is the last frame, the last the first
         a.foreground = root.bool("isFirstItemAnimationForeground").unwrap_or(false);
         a.background = root.bool("isLastItemAnimationBackground").unwrap_or(false);
+        let count = |key| root.int(key).and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
+        a.frame = count("procraftFrame");
+        a.length = count("procraftLength");
+        a.auto_key = root.bool("procraftAutoKey").unwrap_or(false);
         document.animation = Some(a);
     }
     let document = document.repaired();
@@ -626,6 +630,7 @@ fn add_item(
         i
     };
     let held = item.int("animationHeldLength").and_then(|n| u32::try_from(n).ok()).filter(|n| *n > 0);
+    let onion = item.bool("procraftOnion").unwrap_or(false);
     match item.class() {
         Some("SilicaGroup") | Some("ValkyrieGroup") => {
             let gid = id();
@@ -653,9 +658,9 @@ fn add_item(
                 plugin: None,
                 filter: None,
                 marks: Default::default(),
-                track: false,
+                track: item.bool("procraftTrack").unwrap_or(false),
                 start: 0,
-                onion: false,
+                onion,
             });
         }
         _ => {
@@ -691,8 +696,8 @@ fn add_item(
                 filter: None,
                 marks: Default::default(),
                 track: false,
-                start: 0,
-                onion: false,
+                start: item.int("procraftStart").and_then(|n| u32::try_from(n).ok()).unwrap_or(0),
+                onion,
             });
             if !uuid.is_empty() {
                 pixels.push((lid, canvas.pixels(&uuid, 4, 0)?));
@@ -967,6 +972,9 @@ fn write_into<W: std::io::Write>(e: &Export<'_>, zip: &mut ZipWriter<W>) {
         ("mask", mask),
         ("name", name),
         ("orientation", Value::Int(orientation_for(e.turns))),
+        ("procraftAutoKey", Value::Bool(doc.animation.as_ref().is_some_and(|a| a.auto_key))),
+        ("procraftFrame", Value::Int(doc.animation.as_ref().map_or(0, |a| i64::from(a.frame)))),
+        ("procraftLength", Value::Int(doc.animation.as_ref().map_or(0, |a| i64::from(a.length)))),
         ("primaryItem", selected.clone()),
         ("selectedLayer", selected),
         ("selectedSamplerLayer", sampled),
@@ -1148,6 +1156,8 @@ fn write_item<W: std::io::Write>(
                 ("isPrivate", Value::Bool(false)),
                 ("name", name),
                 ("opacity", Value::Real(f64::from(l.opacity))),
+                ("procraftOnion", Value::Bool(l.onion)),
+                ("procraftTrack", Value::Bool(l.track)),
             ],
         );
     }
@@ -1184,6 +1194,8 @@ fn write_item<W: std::io::Write>(
             alpha_lock: false,
             private: false,
             held: 0,
+            start: 0,
+            onion: false,
             assisted: false,
             text: None,
         };
@@ -1201,6 +1213,8 @@ fn write_item<W: std::io::Write>(
         alpha_lock: l.alpha_lock,
         private: l.private,
         held: held(doc, id),
+        start: i64::from(l.start),
+        onion: l.onion,
         assisted: l.assisted,
         text: l.text.as_ref().map(|t| (t, doc.profile)),
     };
@@ -1233,6 +1247,9 @@ struct LayerRecord<'a> {
     private: bool,
     /// Animation Assist: how many more frames this frame is held for.
     held: i64,
+    /// The timeline: a drawing's first frame, a row's onion switch.
+    start: i64,
+    onion: bool,
     /// Drawing assist on.
     assisted: bool,
     /// A text layer's text, its colour in the canvas's profile.
@@ -1258,6 +1275,8 @@ impl LayerRecord<'_> {
             alpha_lock: false,
             private: false,
             held: 0,
+            start: 0,
+            onion: false,
             assisted: false,
             text: None,
         }
@@ -1304,6 +1323,8 @@ fn layer_record(
         vec![
             ("UUID", uuid),
             ("animationHeldLength", Value::Int(r.held)),
+            ("procraftOnion", Value::Bool(r.onion)),
+            ("procraftStart", Value::Int(r.start)),
             ("blend", Value::Int(older_blends(r.blend).0)),
             ("bundledImagePath", Builder::null()),
             ("bundledMaskPath", Builder::null()),
@@ -1906,6 +1927,41 @@ mod tests {
         let kinds = |d: &Document| d.layers().iter().map(|l| l.kind).collect::<Vec<_>>();
         assert_eq!(kinds(&back.document), kinds(&doc));
         assert!(back.document.contents(back.document.layers().last().unwrap().id).is_empty());
+    }
+
+    #[test]
+    fn a_timeline_survives_the_package() {
+        let mut doc = Document::new(16, 16);
+        let a = doc.current();
+        doc.animation = Some(crate::animation::Animation { auto_key: true, ..Default::default() });
+        let b = doc.add_drawing(a, 3).unwrap();
+        let row = doc.row_of(b);
+        doc.set_row_onion(row, true);
+        doc.set_length(8);
+        doc.seek(4);
+        let pixels = HashMap::from([(a, vec![0u8; 16 * 16 * 4]), (b, vec![0u8; 16 * 16 * 4])]);
+        let bytes = write(&Export {
+            document: &doc,
+            pixels: &pixels,
+            composite: &[0; 16 * 16 * 4],
+            thumbnail_png: &[],
+            name: "",
+            author: "",
+            strokes: 0,
+            tracked_seconds: 0.0,
+            seed: 1,
+            time_lapse: None,
+            reference: None,
+            reference_picture: None,
+            turns: 0,
+        });
+        let back = read(&bytes).unwrap().document;
+        let row = back.members(None)[0];
+        let starts: Vec<u32> = back.drawings(row).iter().map(|(s, _)| *s).collect();
+        assert_eq!(starts, vec![0, 3]);
+        assert!(back.layer(row).unwrap().track && back.layer(row).unwrap().onion);
+        let anim = back.animation.as_ref().unwrap();
+        assert_eq!((anim.frame, anim.length, anim.auto_key), (4, 8, true));
     }
 
     #[test]

@@ -264,6 +264,7 @@ private fun CellMenu(vm: CanvasViewModel, row: ULong, frame: Int) {
         add("Delete drawing" to { vm.deleteDrawing(row, frame) })
         add("Insert frame" to { vm.insertFrame(frame) })
         add("Remove frame" to { vm.removeFrame(frame) })
+        if (vm.tweensOn) add("In-between" to { vm.addInbetween(row, frame) })
     }
     AnimationPopover(260.dp, 130.dp, Modifier) {
         AnimationGroup {

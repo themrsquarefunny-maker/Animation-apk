@@ -20,6 +20,13 @@ const GIF_BATCH_BYTES: usize = 256 << 20;
 /// How many pixels, from all the frames, a shared GIF palette is made from.
 const GIF_PALETTE_SAMPLES: usize = 1 << 18;
 
+/// What one exported frame shows: a layer's frame, or a place on the timeline.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Shot {
+    Layer(LayerId),
+    At(u32),
+}
+
 /// The frames: the visible top-level layers and groups, bottom first.
 fn frames(doc: &Document) -> Vec<LayerId> {
     animation::frames(doc)
@@ -51,9 +58,20 @@ fn timeline(doc: &Document) -> Vec<LayerId> {
     held(doc, frames(doc))
 }
 
+/// The different frames that play, as `animation_frame` numbers them.
+fn shots(doc: &Document) -> Vec<Shot> {
+    if doc.timeline_on() {
+        return (0..doc.timeline_length()).map(Shot::At).collect();
+    }
+    played(doc).into_iter().map(Shot::Layer).collect()
+}
+
 /// The frames as they play: each frame that plays, as often as it is held.
-fn sequence(doc: &Document) -> Vec<LayerId> {
-    held(doc, played(doc))
+fn sequence(doc: &Document) -> Vec<Shot> {
+    if doc.timeline_on() {
+        return shots(doc);
+    }
+    held(doc, played(doc)).into_iter().map(Shot::Layer).collect()
 }
 
 #[uniffi::export]
@@ -87,10 +105,10 @@ impl CanvasSession {
     /// held.
     pub fn animation_play_order(&self) -> Vec<u32> {
         let doc = &self.shared.lock().doc;
-        let plays = played(doc);
+        let plays = shots(doc);
         sequence(doc)
             .iter()
-            .filter_map(|id| plays.iter().position(|f| f == id))
+            .filter_map(|shot| plays.iter().position(|f| f == shot))
             .filter_map(|i| u32::try_from(i).ok())
             .collect()
     }
@@ -110,14 +128,14 @@ impl CanvasSession {
 
     /// How many frames the animation plays (a background or foreground frame is not one of them).
     pub fn animation_frame_count(&self) -> u32 {
-        u32::try_from(played(&self.shared.lock().doc).len()).unwrap_or(u32::MAX)
+        u32::try_from(shots(&self.shared.lock().doc).len()).unwrap_or(u32::MAX)
     }
 
     /// Played frame `index` (bottom first) with a background frame under it and a foreground
     /// frame over it, straight alpha, scaled to fit `max_side` (0: full size), over the background
     /// unless `transparent`; none if there is no such frame.
     pub fn animation_frame(&self, index: u32, transparent: bool, max_side: u32) -> Option<ThumbnailImage> {
-        let unit = played(&self.shared.lock().doc).get(usize::try_from(index).ok()?).copied()?;
+        let unit = shots(&self.shared.lock().doc).get(usize::try_from(index).ok()?).copied()?;
         match self.render_frame(unit, transparent, max_side) {
             Ok((width, height, rgba)) => Some(ThumbnailImage { width, height, rgba }),
             Err(e) => {
@@ -269,13 +287,13 @@ impl CanvasSession {
     fn shared_palette_gif(
         &self,
         run: &crate::export_run::ExportRun<'_>,
-        units: &[LayerId],
+        units: &[Shot],
         transparent: bool,
         max_side: u32,
     ) -> Result<Option<GifWriter>, MobileError> {
         // a held frame is drawn once, however many places it holds
         let mut seen = std::collections::HashSet::new();
-        let units: Vec<LayerId> = units.iter().copied().filter(|u| seen.insert(*u)).collect();
+        let units: Vec<Shot> = units.iter().copied().filter(|u| seen.insert(*u)).collect();
         // about as many sampled pixels in all as a single frame's palette looks at
         let per_frame = (GIF_PALETTE_SAMPLES / units.len().max(1)).max(256);
         let mut samples: Vec<[u8; 4]> = Vec::new();
@@ -297,7 +315,7 @@ impl CanvasSession {
     /// the whole picture again afterwards.
     fn render_frame(
         &self,
-        unit: LayerId,
+        unit: Shot,
         transparent: bool,
         max_side: u32,
     ) -> Result<(u32, u32, Vec<u8>), MobileError> {
@@ -307,12 +325,21 @@ impl CanvasSession {
             st.finish_stroke();
             st.settle();
             let mut doc = st.doc.clone();
-            let with = shown_with_each(&doc);
-            for id in doc.members(None) {
-                if id != unit && !with.contains(&id) {
-                    doc.set_visible(id, false);
+            let play = match unit {
+                Shot::Layer(unit) => {
+                    let with = shown_with_each(&doc);
+                    for id in doc.members(None) {
+                        if id != unit && !with.contains(&id) {
+                            doc.set_visible(id, false);
+                        }
+                    }
+                    frames(&doc).iter().position(|f| *f == unit)
                 }
-            }
+                Shot::At(frame) => {
+                    doc.seek(frame);
+                    usize::try_from(frame).ok()
+                }
+            };
             if transparent {
                 doc.background_visible = false;
             }
@@ -322,7 +349,7 @@ impl CanvasSession {
             };
             // drawn as playing shows it: the frame plain, not an onion skin of the current one
             let playing = canvas.play_frame();
-            canvas.set_play_frame(frames(&doc).iter().position(|f| *f == unit));
+            canvas.set_play_frame(play);
             canvas.invalidate();
             canvas.render_finished(gpu, &mut doc);
             let rgba = canvas.read_composite(gpu);
