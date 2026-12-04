@@ -1039,7 +1039,9 @@ impl Document {
         if !self.shows(id) {
             return Some(Unseen::Group);
         }
-        if l.kind == LayerKind::Group && self.layers.iter().any(|o| !o.visible && self.is_inside(o.id, id)) {
+        // (a track's other drawings are off its frame, not hidden)
+        let hidden = |o: &Layer| !o.visible && self.is_inside(o.id, id) && self.track_of(o.id).is_none();
+        if l.kind == LayerKind::Group && self.layers.iter().any(hidden) {
             return Some(Unseen::Inside);
         }
         (self.soloed_out(id) && self.picked().iter().all(|p| self.soloed_out(*p))).then_some(Unseen::Solo)

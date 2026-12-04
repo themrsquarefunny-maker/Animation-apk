@@ -29548,3 +29548,13 @@ fn a_track_is_one_row_in_the_layers_list() {
     s.timeline_seek(0);
     assert_eq!(composite_at(&s, 38, 2), [255, 255, 255]);
 }
+
+#[test]
+fn a_layer_with_drawings_on_other_frames_is_not_called_hidden() {
+    let Some((s, _)) = two_drawings() else { return };
+    assert_eq!(s.why_unpainted(), None);
+    assert_eq!(s.why_blocked(), None);
+    assert_eq!(s.hidden_by(), None);
+    s.timeline_seek(0);
+    assert_eq!(s.why_unpainted(), None);
+}

@@ -10331,7 +10331,9 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun deleteDrawing(row: ULong, frame: Int) = timelineChange { it.timelineDeleteDrawing(row, frame.toUInt()) }
-    fun moveDrawing(row: ULong, from: Int, to: Int) = timelineChange { it.timelineMoveDrawing(row, from.toUInt(), to.toUInt()) }
+    fun moveDrawing(row: ULong, from: Int, to: Int) = timelineChange {
+        if (!it.timelineMoveDrawing(row, from.toUInt(), to.toUInt())) message = "There is already a drawing there."
+    }
     fun insertFrame(at: Int) = timelineChange { it.timelineInsertFrame(at.toUInt()) }
     fun removeFrame(at: Int) = timelineChange { it.timelineRemoveFrame(at.toUInt()) }
     fun setTimelineLength(frames: Int) = timelineChange { it.timelineSetLength(frames.coerceAtLeast(1).toUInt()) }
