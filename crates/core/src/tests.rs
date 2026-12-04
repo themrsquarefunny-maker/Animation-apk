@@ -29539,3 +29539,101 @@ fn applying_while_preview_is_held_keeps_the_adjustment() {
     assert!(s.undo().is_some());
     assert_eq!(pixel(&s, 32, 32), adjusted);
 }
+
+fn dot(s: &CanvasSession, x: f32, y: f32) {
+    s.set_brush_size(0.4);
+    s.stroke_begin(PointerKind::Finger, vec![sample(x, y, 0.0)]);
+    s.stroke_end(vec![]);
+}
+
+fn animated_dot() -> Option<(std::sync::Arc<CanvasSession>, u64)> {
+    let s = session(40, 40)?;
+    assert!(s.set_animation_assist(true));
+    dot(&s, 10.0, 10.0);
+    let row = s.timeline().unwrap().rows[0].id;
+    Some((s, row))
+}
+
+/// The row's (start, blank) pairs.
+fn starts(s: &CanvasSession) -> Vec<(u32, bool)> {
+    s.timeline().unwrap().rows[0].drawings.iter().map(|d| (d.start, d.blank)).collect()
+}
+
+#[test]
+fn a_held_frame_is_painted_on_the_held_drawing() {
+    let Some((s, row)) = animated_dot() else { return };
+    assert_eq!(s.timeline_new_drawing(row, 4, false), crate::DrawingAdded::Done);
+    let row = s.timeline().unwrap().rows[0].id;
+    s.timeline_select(row, 2);
+    dot(&s, 30.0, 30.0);
+    assert_eq!(starts(&s), vec![(0, false), (4, true)]);
+}
+
+#[test]
+fn auto_key_copies_the_held_drawing() {
+    let Some((s, row)) = animated_dot() else { return };
+    assert_eq!(s.timeline_new_drawing(row, 4, false), crate::DrawingAdded::Done);
+    s.timeline_set_auto_key(true);
+    let row = s.timeline().unwrap().rows[0].id;
+    s.timeline_select(row, 2);
+    dot(&s, 30.0, 30.0);
+    assert_eq!(starts(&s), vec![(0, false), (2, false), (4, true)]);
+}
+
+#[test]
+fn painting_before_the_first_drawing_makes_one() {
+    let Some((s, row)) = animated_dot() else { return };
+    assert!(s.timeline_move_drawing(row, 0, 3));
+    let row = s.timeline().unwrap().rows[0].id;
+    s.timeline_select(row, 1);
+    dot(&s, 30.0, 30.0);
+    assert_eq!(starts(&s), vec![(1, false), (3, false)]);
+}
+
+#[test]
+fn undo_after_seeking_keeps_one_drawing_shown() {
+    let Some((s, row)) = animated_dot() else { return };
+    assert_eq!(s.timeline_new_drawing(row, 3, false), crate::DrawingAdded::Done);
+    s.timeline_seek(0);
+    s.undo();
+    s.redo();
+    s.timeline_seek(3);
+    let st = s.shared.lock();
+    let row = st.doc.members(None)[0];
+    let shown: Vec<_> =
+        st.doc.drawings(row).into_iter().filter(|(_, id)| st.doc.layer(*id).unwrap().visible).map(|(_, id)| id).collect();
+    assert_eq!(shown, vec![st.doc.drawing_at(row, 3).unwrap()]);
+}
+
+#[test]
+fn every_row_shows_on_the_canvas() {
+    let Some(s) = session(40, 40) else { return };
+    s.set_color(1.0, 0.0, 0.0);
+    dot(&s, 10.0, 10.0);
+    s.add_layer();
+    s.set_color(0.0, 0.0, 1.0);
+    dot(&s, 30.0, 30.0);
+    assert!(s.set_animation_assist(true));
+    let mut guard = s.shared.lock();
+    let st = &mut *guard;
+    let (canvas, gpu) = (st.canvas.as_mut().unwrap(), st.gpu.as_ref().unwrap());
+    canvas.render(gpu, &mut st.doc, None);
+    let rgba = canvas.read_composite(gpu).unwrap();
+    let at = |x: usize, y: usize| &rgba[(y * 40 + x) * 4..][..3];
+    assert!(at(10, 10)[0] > 200 && at(10, 10)[2] < 60, "the lower row's red");
+    assert!(at(30, 30)[2] > 200 && at(30, 30)[0] < 60, "the upper row's blue");
+}
+
+#[test]
+fn no_room_for_a_drawing_says_so() {
+    let Some((s, row)) = animated_dot() else { return };
+    let layers = {
+        let mut st = s.shared.lock();
+        while st.doc.has_room(1) {
+            st.doc.add_layer();
+        }
+        st.doc.layers().len()
+    };
+    assert_eq!(s.timeline_new_drawing(row, 4, false), crate::DrawingAdded::NoRoom);
+    assert_eq!(s.shared.lock().doc.layers().len(), layers);
+}

@@ -12693,7 +12693,7 @@ impl Canvas {
     /// With Animation Assist on (and nothing else under way), the layers of the frames shown: the
     /// current (or played) one, its onion skins, and a background or foreground frame.
     fn shown_frames(&self, doc: &Document) -> Option<HashSet<LayerId>> {
-        let a = doc.animation.as_ref()?;
+        let a = doc.animation.as_ref().filter(|a| a.pages)?;
         let busy =
             self.transforming.is_some() || self.liquify.is_some() || self.pencil.is_some() || self.held.is_some();
         if busy || self.smudge.is_some() {
@@ -13491,7 +13491,8 @@ impl Canvas {
     ) {
         // Animation Assist: the top level's frames show around the current (or played) one; none
         // for a frame not shown
-        let animation = if top { doc.animation.as_ref() } else { None };
+        // a timeline's rows all show; only pages are picked
+        let animation = if top { doc.animation.as_ref().filter(|a| a.pages) } else { None };
         let frames = animation.map(|_| animation::frames(doc)).unwrap_or_default();
         let focus = animation.and_then(|_| self.play_frame.or_else(|| animation::current_frame(doc)));
         let look_of = |id: LayerId| match (animation, focus, frames.iter().position(|f| *f == id)) {

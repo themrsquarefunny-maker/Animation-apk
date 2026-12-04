@@ -1114,7 +1114,7 @@ impl Document {
     pub fn set_current(&mut self, id: LayerId) -> bool {
         let found = self.layer(id).is_some();
         if found {
-            self.current = id;
+            self.current = self.shown_of(id);
         }
         found
     }

@@ -241,6 +241,8 @@ pub use adjust_menu::{
     quick_action_adjustment,
 };
 pub use adjusting::{AdjustShown, CLONE_PUCK_RADIUS};
+mod timeline;
+pub use timeline::{DrawingAdded, TimelineDrawing, TimelineRow, TimelineState};
 pub use animation::{
     AnimationPlayback, AnimationSettings, FramePicture, FrameRate, PlayStep, animation_next_due, animation_next_step,
     export_fps_at, export_fps_fraction, export_fps_label, frame_rate,
@@ -3199,6 +3201,7 @@ impl CanvasSession {
             self.shared.frame(st);
             return;
         }
+        timeline::key_for_paint(st);
         let current = st.doc.current();
         st.finish_stroke();
         st.settle();

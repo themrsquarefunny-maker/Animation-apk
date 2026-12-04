@@ -2,6 +2,8 @@
 
 use super::{Document, Layer, LayerId, LayerKind};
 
+const MOST_FRAMES: u32 = 10_000;
+
 /// What deleting a drawing did, or asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Removal {
@@ -56,9 +58,17 @@ impl Document {
         self.animation.as_ref().map_or(0, |a| a.frame)
     }
 
+    /// A track's shown drawing; anything else itself.
+    pub(super) fn shown_of(&self, id: LayerId) -> LayerId {
+        if !self.is_track(id) {
+            return id;
+        }
+        self.drawing_at(id, self.playhead()).unwrap_or(id)
+    }
+
     /// Moves the playhead: each track shows its drawing there.
     pub fn seek(&mut self, frame: u32) {
-        let frame = frame.min(self.timeline_length() - 1);
+        let frame = frame.min(MOST_FRAMES - 1);
         if let Some(a) = self.animation.as_mut() {
             a.frame = frame;
         }
@@ -118,7 +128,7 @@ impl Document {
     /// A new blank drawing from `frame` on, shown and current.
     pub fn add_drawing(&mut self, row: LayerId, frame: u32) -> Option<LayerId> {
         let row = self.row_of(row);
-        if !self.can_animate(row) || self.drawings(row).iter().any(|(s, _)| *s == frame) || !self.has_room(1) {
+        if !self.can_animate(row) || frame >= MOST_FRAMES || self.drawings(row).iter().any(|(s, _)| *s == frame) || !self.has_room(1) {
             return None;
         }
         let track = self.make_track(row)?;
@@ -159,7 +169,7 @@ impl Document {
         let row = self.row_of(row);
         let drawings = self.drawings(row);
         let Some(&(_, id)) = drawings.iter().find(|(s, _)| *s == from) else { return false };
-        if drawings.iter().any(|(s, _)| *s == to) || self.make_track(row).is_none() {
+        if to >= MOST_FRAMES || drawings.iter().any(|(s, _)| *s == to) || self.make_track(row).is_none() {
             return false;
         }
         if let Some(l) = self.layer_mut(id) {
@@ -214,7 +224,7 @@ impl Document {
 
     pub fn set_length(&mut self, frames: u32) {
         if let Some(a) = self.animation.as_mut() {
-            a.length = frames;
+            a.length = frames.min(MOST_FRAMES);
         }
         self.seek(self.playhead());
     }
@@ -252,7 +262,7 @@ impl Document {
             }
             let mut next = 0;
             for (start, id) in self.drawings(track) {
-                let start = start.max(next);
+                let start = start.min(MOST_FRAMES - 1).max(next);
                 next = start.saturating_add(1);
                 if let Some(l) = self.layer_mut(id) {
                     l.start = start;
@@ -297,6 +307,17 @@ mod tests {
         d.seek(2);
         assert!(d.layer(a).unwrap().visible && !d.layer(second).unwrap().visible);
         assert_eq!(d.current(), a);
+    }
+
+    #[test]
+    fn choosing_a_track_chooses_its_shown_drawing() {
+        let (mut d, a) = animated();
+        let b = d.add_drawing(a, 5).unwrap();
+        let row = d.row_of(b);
+        d.seek(20);
+        assert!(d.set_current(row));
+        assert_eq!(d.current(), b);
+        assert_eq!(d.timeline_length(), 6);
     }
 
     #[test]

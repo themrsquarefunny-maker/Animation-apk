@@ -1437,6 +1437,7 @@ impl CanvasSession {
         st.finish_stroke();
         st.settle();
         let before = st.doc.clone();
+        let id = st.doc.row_of(LayerId(id)).0;
         let unit = st.doc.layer(LayerId(id)).map_or(0, |_| {
             st.doc
                 .pixel_layer_ids()

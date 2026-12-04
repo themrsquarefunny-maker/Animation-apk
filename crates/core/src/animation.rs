@@ -409,7 +409,12 @@ impl CanvasSession {
                 },
                 |d| {
                     let now = d.animation.as_ref().is_some_and(|a| a.pages == pages);
-                    (now != on).then(|| d.animation = on.then(|| Animation { pages, ..Animation::default() }))
+                    (now != on).then(|| {
+                        d.animation = on.then(|| Animation { pages, ..Animation::default() });
+                        if d.timeline_on() {
+                            d.seek(0);
+                        }
+                    })
                 },
             )
             .is_some();
@@ -474,7 +479,11 @@ impl CanvasSession {
 
     /// The frame holding the current layer.
     pub fn current_frame(&self) -> Option<u32> {
-        animation::current_frame(&self.shared.lock().doc).and_then(|i| u32::try_from(i).ok())
+        let doc = &self.shared.lock().doc;
+        if doc.timeline_on() {
+            return doc.animation.as_ref().map(|a| a.frame);
+        }
+        animation::current_frame(doc).and_then(|i| u32::try_from(i).ok())
     }
 
     /// Playing: frame `frame` shows alone; none goes back to drawing with onion skins.
