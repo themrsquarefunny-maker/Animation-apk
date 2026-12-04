@@ -169,6 +169,74 @@ impl Document {
         true
     }
 
+    /// A frame more after `at`, shifting what follows.
+    pub fn insert_frame(&mut self, at: u32) {
+        let length = self.timeline_length();
+        self.shift_after(at, 1);
+        self.set_length(length.saturating_add(1));
+    }
+
+    /// Takes frame `at` out, with drawings shown nowhere else.
+    pub fn remove_frame(&mut self, at: u32) -> bool {
+        let length = self.timeline_length();
+        if length <= 1 || at >= length {
+            return false;
+        }
+        let tracks: Vec<LayerId> = self.layers.iter().map(|l| l.id).filter(|id| self.is_track(*id)).collect();
+        for track in tracks {
+            let drawings = self.drawings(track);
+            let Some(&(_, id)) = drawings.iter().find(|(s, _)| *s == at) else { continue };
+            let held = at + 1 < length && !drawings.iter().any(|(s, _)| *s == at + 1);
+            if held {
+                continue;
+            }
+            if drawings.len() > 1 {
+                self.remove_drawing(track, id);
+            } else if let Some(l) = self.layer_mut(id) {
+                // its only drawing stays, on a frame there is
+                l.start = l.start.min(length - 2);
+            }
+        }
+        self.shift_after(at, -1);
+        self.set_length(length - 1);
+        true
+    }
+
+    fn shift_after(&mut self, at: u32, by: i32) {
+        let drawings: Vec<LayerId> =
+            self.layers.iter().filter(|l| l.start > at && self.track_of(l.id).is_some()).map(|l| l.id).collect();
+        for id in drawings {
+            if let Some(l) = self.layer_mut(id) {
+                l.start = l.start.saturating_add_signed(by);
+            }
+        }
+    }
+
+    pub fn set_length(&mut self, frames: u32) {
+        if let Some(a) = self.animation.as_mut() {
+            a.length = frames;
+        }
+        self.seek(self.playhead());
+    }
+
+    pub fn set_row_onion(&mut self, row: LayerId, on: bool) -> bool {
+        let row = self.row_of(row);
+        self.layer_mut(row).map(|l| l.onion = on).is_some()
+    }
+
+    pub fn set_row_alpha_lock(&mut self, row: LayerId, on: bool) -> bool {
+        let drawings = self.drawings(self.row_of(row));
+        for (_, id) in &drawings {
+            self.set_alpha_lock(*id, on);
+        }
+        !drawings.is_empty()
+    }
+
+    /// Whether `id` is a track, or a folder holding one.
+    pub(super) fn holds_track(&self, id: LayerId) -> bool {
+        self.is_track(id) || self.contents(id).iter().any(|c| self.is_track(*c))
+    }
+
     /// Puts a damaged file's tracks right.
     pub(super) fn repair_tracks(&mut self) {
         let groups: Vec<LayerId> = self.layers.iter().filter(|l| l.track).map(|l| l.id).collect();
@@ -207,6 +275,7 @@ impl Document {
 mod tests {
     use super::*;
     use crate::animation::Animation;
+    use crate::document::Place;
 
     fn animated() -> (Document, LayerId) {
         let mut d = Document::new(10, 10);
@@ -308,5 +377,61 @@ mod tests {
         assert_eq!(d.drawings(row).iter().map(|(s, _)| *s).collect::<Vec<_>>(), vec![3, 4]);
         assert!(!d.layer(empty).unwrap().track);
         assert!(d.layer(top).unwrap().visible);
+    }
+
+    #[test]
+    fn inserting_and_removing_a_frame_shifts_every_track() {
+        let (mut d, a) = animated();
+        let b = d.add_drawing(a, 2).unwrap();
+        let row = d.row_of(b);
+        let c = d.add_drawing(row, 3).unwrap();
+        d.insert_frame(0);
+        assert_eq!(d.drawings(row), vec![(0, a), (3, b), (4, c)]);
+        assert!(d.remove_frame(0));
+        assert_eq!(d.drawings(row), vec![(0, a), (2, b), (3, c)]);
+        // b holds one frame only, so it goes with it
+        assert!(d.remove_frame(2));
+        assert_eq!(d.drawings(row), vec![(0, a), (2, c)]);
+        assert_eq!(d.timeline_length(), 3);
+        // the last frame takes its drawing with it
+        assert!(d.remove_frame(2));
+        assert_eq!(d.drawings(row), vec![(0, a)]);
+        assert_eq!(d.timeline_length(), 2);
+    }
+
+    #[test]
+    fn a_new_layer_goes_above_the_track_and_tracks_do_not_merge() {
+        let (mut d, a) = animated();
+        let b = d.add_drawing(a, 2).unwrap();
+        let row = d.row_of(b);
+        let n = d.add_layer();
+        assert_eq!(d.track_of(n), None);
+        assert_eq!(d.members(None), vec![row, n]);
+        assert_eq!(d.merge_target(n), None);
+        assert_eq!(d.merge_target(row), None);
+        assert_eq!(d.flatten(row), None);
+        assert!(!d.move_to(n, Place::Onto(row)));
+        assert!(!d.move_layer(n, 1));
+        assert!(!d.move_to(a, Place::Bottom) || d.track_of(a) == Some(row));
+        assert_eq!(d.add_mask(a), None);
+        assert!(!d.set_clipped(b, true));
+        let (copy, _) = d.duplicate(b).unwrap();
+        assert!(d.layer(copy).unwrap().track);
+        d.set_current(b);
+        assert_eq!(d.combine_down(b), None);
+    }
+
+    #[test]
+    fn onion_and_alpha_lock_are_set_on_the_whole_row() {
+        let (mut d, a) = animated();
+        let b = d.add_drawing(a, 2).unwrap();
+        let row = d.row_of(b);
+        assert!(d.set_row_onion(row, true) && d.set_row_alpha_lock(row, true));
+        assert!(d.layer(row).unwrap().onion);
+        assert!(d.layer(a).unwrap().alpha_lock && d.layer(b).unwrap().alpha_lock);
+        d.set_length(10);
+        assert_eq!(d.timeline_length(), 10);
+        d.set_length(1);
+        assert_eq!(d.timeline_length(), 3);
     }
 }

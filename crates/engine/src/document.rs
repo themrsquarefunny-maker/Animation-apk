@@ -1185,7 +1185,7 @@ impl Document {
         for id in self.chosen() {
             let Some(l) = self.layer(id) else { continue };
             let item = if l.kind == LayerKind::Mask { l.parent } else { Some(id) };
-            if let Some(item) = item.filter(|i| !items.contains(i)) {
+            if let Some(item) = item.map(|i| self.row_of(i)).filter(|i| !items.contains(i)) {
                 items.push(item);
             }
         }
@@ -1315,6 +1315,7 @@ impl Document {
             Landing::AboveCurrent => match self.layer(self.current) {
                 Some(c) => {
                     let owner = if c.kind == LayerKind::Mask { c.parent.unwrap_or(c.id) } else { c.id };
+                    let owner = self.row_of(owner);
                     let top = self.unit(owner).map_or(self.layers.len(), |u| u.end);
                     (top, self.group_of(owner))
                 }
@@ -1366,6 +1367,10 @@ impl Document {
             let l = self.layer(id)?;
             if l.kind == LayerKind::Mask { l.parent } else { Some(id) }
         };
+        let owner = |id: LayerId| owner(id).map(|o| self.row_of(o));
+        if matches!(place, Place::Onto(id) if owner(id).and_then(|o| self.layer(o)).is_some_and(|l| l.track)) {
+            return None;
+        }
         Some(match place {
             Place::Above(id) => {
                 let id = owner(id)?;
@@ -1417,7 +1422,7 @@ impl Document {
     /// dragged in the layers panel and let go there. False if nothing changed, or `place` names
     /// one of the rows moved.
     pub fn move_to(&mut self, id: LayerId, place: Place) -> bool {
-        if self.layer(id).is_none_or(|l| l.kind == LayerKind::Mask) {
+        if self.layer(id).is_none_or(|l| l.kind == LayerKind::Mask) || self.track_of(id).is_some() {
             return false;
         }
         self.move_items_to(&[id], place)
@@ -1484,6 +1489,7 @@ impl Document {
         if items.is_empty() {
             return false;
         }
+        let before = self.layers.clone();
         let mut moved: Vec<Layer> = Vec::new();
         for id in items.iter().rev() {
             let Some(unit) = self.unit(*id) else { return false };
@@ -1500,6 +1506,10 @@ impl Document {
             LayerKind::Group => Some(above.id),
             _ => self.group_of(above.id),
         });
+        if parent.is_some_and(|p| self.layer(p).is_some_and(|l| l.track)) {
+            self.layers = before;
+            return false;
+        }
         for l in &mut moved {
             if items.contains(&l.id) {
                 l.parent = parent;
@@ -1547,6 +1557,9 @@ impl Document {
             return None;
         }
         let items = self.chosen_items();
+        if items.iter().any(|i| self.holds_track(*i)) {
+            return None;
+        }
         let painted = |id: LayerId| match self.layer(id).map(|l| l.kind) {
             Some(LayerKind::Paint) => 1,
             Some(LayerKind::Group) => {
@@ -1689,6 +1702,7 @@ impl Document {
         let (at, parent) = match self.layer(self.current) {
             Some(c) => {
                 let owner = if c.kind == LayerKind::Mask { c.parent.unwrap_or(c.id) } else { c.id };
+                let owner = self.row_of(owner);
                 let top = self.mask_of(owner).unwrap_or(owner);
                 (self.index_of(top).map_or(self.layers.len(), |i| i + 1), self.group_of(owner))
             }
@@ -1817,7 +1831,7 @@ impl Document {
     /// white. None if the layer can't take one or has one.
     pub fn add_mask(&mut self, id: LayerId) -> Option<LayerId> {
         let at = self.index_of(id)?;
-        if self.layer(id)?.kind != LayerKind::Paint || self.mask_of(id).is_some() {
+        if self.layer(id)?.kind != LayerKind::Paint || self.mask_of(id).is_some() || self.track_of(id).is_some() {
             return None;
         }
         let mask = self.blank(LayerKind::Mask, "Layer Mask".to_owned(), Some(id));
@@ -1831,11 +1845,14 @@ impl Document {
     /// there, or, when that is a group, `id` goes in it at its top. Returns the group; None if
     /// nothing is below.
     pub fn combine_down(&mut self, id: LayerId) -> Option<LayerId> {
-        if self.layer(id)?.kind == LayerKind::Mask {
+        if self.layer(id)?.kind == LayerKind::Mask || self.track_of(id).is_some() {
             return None;
         }
         let below = self.below(id)?;
         let unit = self.unit(id)?;
+        if self.layer(below)?.track {
+            return None;
+        }
         if self.layer(below)?.kind == LayerKind::Group {
             // the group's entry moves up over the layer, which joins it at its top
             let at = self.index_of(below)?;
@@ -1883,6 +1900,9 @@ impl Document {
     /// draws the group into it.
     pub fn flatten(&mut self, id: LayerId) -> Option<LayerId> {
         let group = self.layer(id).filter(|l| l.kind == LayerKind::Group)?.clone();
+        if self.holds_track(id) {
+            return None;
+        }
         let unit = self.unit(id)?;
         let name = self
             .layers
@@ -1920,6 +1940,7 @@ impl Document {
         if self.layer(id)?.kind == LayerKind::Mask {
             return None;
         }
+        let id = self.row_of(id);
         let unit = self.unit(id)?;
         let originals: Vec<Layer> = self.layers.get(unit.clone())?.to_vec();
         let mut new_ids = std::collections::HashMap::new();
@@ -1950,6 +1971,7 @@ impl Document {
     /// Removes a layer, with its mask, or a group with everything in it; the last paint layer
     /// can't be removed. The layer below (or above) becomes current.
     pub fn delete_layer(&mut self, id: LayerId) -> bool {
+        let id = self.row_of(id);
         let Some(layer) = self.layer(id) else { return false };
         let mut gone: Vec<LayerId> = match layer.kind {
             LayerKind::Group => self.contents(id),
@@ -1995,10 +2017,11 @@ impl Document {
     /// (0 = bottom, counted without them), clamped to the stack. It joins the group it lands in,
     /// or leaves its group.
     pub fn move_layer(&mut self, id: LayerId, to: usize) -> bool {
-        if self.layer(id).is_none_or(|l| l.kind == LayerKind::Mask) {
+        if self.layer(id).is_none_or(|l| l.kind == LayerKind::Mask) || self.track_of(id).is_some() {
             return false;
         }
         let Some(range) = self.unit(id) else { return false };
+        let before = self.layers.clone();
         let unit: Vec<Layer> = self.layers.drain(range).collect();
         let mut to = to.min(self.layers.len());
         // never between a layer and its mask
@@ -2010,6 +2033,10 @@ impl Document {
             LayerKind::Group => Some(above.id),
             _ => self.group_of(above.id),
         });
+        if parent.is_some_and(|p| self.layer(p).is_some_and(|l| l.track)) {
+            self.layers = before;
+            return false;
+        }
         for (k, mut l) in unit.into_iter().enumerate() {
             if l.id == id {
                 l.parent = parent;
@@ -2027,6 +2054,9 @@ impl Document {
         // a filter layer takes nothing merged into it; merged down itself, its filter goes into the
         // layer below
         let paint = |id: LayerId| self.layer(id).is_some_and(|l| l.kind == LayerKind::Paint && l.filter.is_none());
+        if self.holds_track(id) || self.track_of(id).is_some() {
+            return None;
+        }
         match self.layer(id)?.kind {
             LayerKind::Paint => self.below(id).filter(|b| paint(*b)),
             LayerKind::Group => {
@@ -2040,6 +2070,9 @@ impl Document {
     /// paint layer just under that in the stack, in the group or not. The group stays, emptied or
     /// not. None for an empty group, or with no paint layer under.
     pub fn group_merge_pair(&self, group: LayerId) -> Option<(LayerId, LayerId)> {
+        if self.holds_track(group) {
+            return None;
+        }
         let mut at = self.index_of(group)?;
         let top = loop {
             at = at.checked_sub(1)?;
@@ -2093,6 +2126,7 @@ impl Document {
         // onto a filter layer, which has no paint to show it through, only while that is clipped
         // itself (and so passed over for the one below)
         self.layer(id).is_some_and(|l| l.kind == LayerKind::Paint)
+            && self.track_of(id).is_none()
             && self
                 .below(id)
                 .and_then(|b| self.layer(b))
