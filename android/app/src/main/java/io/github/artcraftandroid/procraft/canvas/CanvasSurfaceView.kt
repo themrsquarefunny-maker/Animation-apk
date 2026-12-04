@@ -214,6 +214,7 @@ class CanvasSurfaceView(context: Context, private val vm: CanvasViewModel) : Sur
                 }
             }
             MotionEvent.ACTION_MOVE -> {
+                vm.strokeAt(e.x, e.y)
                 if (penStrokes.summing) e.findPointerIndex(summedPointer).takeIf { it >= 0 }?.let { sumPressures(e, it) }
                 val grown =(0 until e.pointerCount).filter { i -> e.getPointerId(i) !in palms && isPalm(e, i) }
                 val back = grown.flatMap { i -> palms += e.getPointerId(i); s.touchCancelOne(e.getPointerId(i).toULong()) }

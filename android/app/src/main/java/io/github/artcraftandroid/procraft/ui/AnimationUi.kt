@@ -112,7 +112,7 @@ internal fun animationBarWidth(window: Dp, screen: Dp, pitch: Dp): Dp {
 }
 
 /** The settings' popover's width. */
-private val SettingsWidth = 290.dp
+internal val AnimationSettingsWidth = 290.dp
 
 /**
  * Where the settings' popover stands from the bar's left: its middle over Settings' middle
@@ -120,7 +120,7 @@ private val SettingsWidth = 290.dp
  * (a narrow window and a wide canvas: three frames of a 16:9 canvas on a phone held upright).
  */
 internal fun settingsPopoverLeft(settingsAt: Dp, barWidth: Dp): Dp =
-    (settingsAt - SettingsWidth / 2).coerceIn(0.dp, (barWidth - SettingsWidth).coerceAtLeast(0.dp))
+    (settingsAt - AnimationSettingsWidth / 2).coerceIn(0.dp, (barWidth - AnimationSettingsWidth).coerceAtLeast(0.dp))
 
 /** The screen's width as it is turned now ([window]'s, where it can't be told). */
 @Composable
@@ -149,6 +149,10 @@ private fun displayWidth(window: Dp): Dp {
 @Composable
 fun BoxScope.AnimationBar(vm: CanvasViewModel) {
     if (vm.animation == null) return
+    if (vm.animation?.pages == false) {
+        TimelineBar(vm)
+        return
+    }
     val window = windowWidth()
     val (cw, ch) = vm.canvasSize()
     val barWidth = animationBarWidth(window, displayWidth(window), framePitch(frameAspect(cw, ch)))
@@ -161,11 +165,11 @@ fun BoxScope.AnimationBar(vm: CanvasViewModel) {
             var colorsPage by remember { mutableStateOf(false) }
             if (!vm.animationSettingsOpen) colorsPage = false
             if (vm.animationSettingsOpen) {
-                DownPopover(SettingsWidth, SettingsWidth / 2, Modifier.offset(x = settingsPopoverLeft(settingsAt, barWidth))) {
+                AnimationPopover(AnimationSettingsWidth, AnimationSettingsWidth / 2, Modifier.offset(x = settingsPopoverLeft(settingsAt, barWidth))) {
                     if (colorsPage) OnionColorsPage(vm) { colorsPage = false } else AnimationSettingsPage(vm) { colorsPage = true }
                 }
             } else if (vm.frameOptionsOpen) {
-                DownPopover(260.dp, 130.dp, Modifier.offset(x = barWidth / 2 - 130.dp)) { FrameOptionsPage(vm) }
+                AnimationPopover(260.dp, 130.dp, Modifier.offset(x = barWidth / 2 - 130.dp)) { FrameOptionsPage(vm) }
             }
             // the whole bar takes its touches: none reach the canvas under it (a swipe would paint)
             Box(Modifier.padding(bottom = BarGap).size(barWidth, BarHeight).clip(RoundedCornerShape(30.dp)).background(BarFill).pointerInput(Unit) { detectTapGestures { } }) {
@@ -298,7 +302,7 @@ private fun frameLabel(vm: CanvasViewModel, slot: Int, frame: Int): String {
 
 /** A panel standing on the bar, its arrow pointing down at [arrowX] from its left edge. */
 @Composable
-private fun DownPopover(width: Dp, arrowX: Dp, modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+internal fun AnimationPopover(width: Dp, arrowX: Dp, modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
     val fill = Pc.PopoverFill
     Box(
         modifier.width(width).padding(bottom = 2.dp).drawBehind {
@@ -320,14 +324,14 @@ private fun DownPopover(width: Dp, arrowX: Dp, modifier: Modifier, content: @Com
 
 /** Animation Assist's settings: playback, frames a second, onion skins, the primary frame. */
 @Composable
-private fun ColumnScope.AnimationSettingsPage(vm: CanvasViewModel, onColors: () -> Unit) {
+internal fun ColumnScope.AnimationSettingsPage(vm: CanvasViewModel, onColors: () -> Unit) {
     val a = vm.animation ?: return
     Text("Settings", color = Pc.PanelTitle, fontSize = 23.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 14.dp, top = 11.dp, bottom = 21.dp))
-    Group {
+    AnimationGroup {
         for ((i, pair) in listOf(AnimationPlayback.LOOP to "Loop", AnimationPlayback.PING_PONG to "Ping-Pong", AnimationPlayback.ONE_SHOT to "One Shot").withIndex()) {
             val (mode, label) = pair
             val chosen = a.playback == mode
-            if (i > 0) RowLine()
+            if (i > 0) AnimationRowLine()
             Row(
                 Modifier.fillMaxWidth().height(40.dp).background(if (chosen) Pc.Accent else Color.Transparent).clickable { vm.changeAnimation { it.copy(playback = mode) } }.padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -347,9 +351,9 @@ private fun ColumnScope.AnimationSettingsPage(vm: CanvasViewModel, onColors: () 
         ValueSlider("Onion skin opacity", "${(a.onionOpacity * 100).roundToInt()} %", a.onionOpacity) { v -> vm.changeAnimation { it.copy(onionOpacity = v) } }
     }
     Spacer(Modifier.height(9.dp))
-    Group {
-        ToggleRow("Blend primary frame", a.blendPrimary, 44.5.dp) { vm.changeAnimation { it.copy(blendPrimary = !it.blendPrimary) } }
-        RowLine()
+    AnimationGroup {
+        AnimationToggleRow("Blend primary frame", a.blendPrimary, 44.5.dp) { vm.changeAnimation { it.copy(blendPrimary = !it.blendPrimary) } }
+        AnimationRowLine()
         Box(Modifier.fillMaxWidth().height(44.5.dp).clickable(onClick = onColors).padding(start = 16.dp), contentAlignment = Alignment.CenterStart) {
             Text("Onion skin colors", color = Pc.PanelTitle, fontSize = 17.sp)
         }
@@ -362,7 +366,7 @@ private fun ColumnScope.AnimationSettingsPage(vm: CanvasViewModel, onColors: () 
  * compact picker with its mode tabs. Black leaves the skins as they are.
  */
 @Composable
-private fun ColumnScope.OnionColorsPage(vm: CanvasViewModel, onBack: () -> Unit) {
+internal fun ColumnScope.OnionColorsPage(vm: CanvasViewModel, onBack: () -> Unit) {
     val a = vm.animation ?: return
     var after by remember { mutableStateOf(false) }
     var mode by remember { mutableStateOf(io.github.artcraftandroid.procraft.canvas.ColorMode.DISC) }
@@ -440,17 +444,17 @@ private fun ColumnScope.FrameOptionsPage(vm: CanvasViewModel) {
         }
         Spacer(Modifier.height(10.dp))
     }
-    Group {
+    AnimationGroup {
         Row(Modifier.fillMaxWidth().height(44.dp).clickable { vm.duplicateFrame() }.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Duplicate", color = Pc.PanelTitle, fontSize = 17.sp)
         }
-        RowLine()
+        AnimationRowLine()
         Row(Modifier.fillMaxWidth().height(44.dp).clickable { vm.deleteFrame() }.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Delete", color = Pc.PanelTitle, fontSize = 17.sp)
         }
         // a plugin's in-betweens: a frame drawn between this one and the next
         if (vm.tweensOn && !a.pages && vm.heldPlace == 0 && index < last) {
-            RowLine()
+            AnimationRowLine()
             Row(Modifier.fillMaxWidth().height(44.dp).clickable { vm.addInbetween() }.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("In-between", color = Pc.PanelTitle, fontSize = 17.sp)
             }
@@ -458,7 +462,7 @@ private fun ColumnScope.FrameOptionsPage(vm: CanvasViewModel) {
         // a plugin's actions for the frame, after the app's own
         val actions = remember { vm.plugins.actionsIn(io.github.artcraftandroid.procraft.core.PluginPlace.FRAME) }
         for (action in actions) {
-            RowLine()
+            AnimationRowLine()
             Row(Modifier.fillMaxWidth().height(44.dp).clickable { vm.runFrameAction(action.key) }.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(action.label, color = Pc.PanelTitle, fontSize = 17.sp)
             }
@@ -469,16 +473,16 @@ private fun ColumnScope.FrameOptionsPage(vm: CanvasViewModel) {
     val background = index == 0 && vm.heldPlace == 0
     if (foreground || background) {
         Spacer(Modifier.height(10.dp))
-        Group {
-            if (foreground) ToggleRow("Foreground", a.foreground, 44.dp) { vm.changeAnimation { it.copy(foreground = !it.foreground) } }
-            if (foreground && background) RowLine()
-            if (background) ToggleRow("Background", a.background, 44.dp) { vm.changeAnimation { it.copy(background = !it.background) } }
+        AnimationGroup {
+            if (foreground) AnimationToggleRow("Foreground", a.foreground, 44.dp) { vm.changeAnimation { it.copy(foreground = !it.foreground) } }
+            if (foreground && background) AnimationRowLine()
+            if (background) AnimationToggleRow("Background", a.background, 44.dp) { vm.changeAnimation { it.copy(background = !it.background) } }
         }
     }
 }
 
 @Composable
-private fun ToggleRow(label: String, on: Boolean, height: Dp, onClick: () -> Unit) {
+internal fun AnimationToggleRow(label: String, on: Boolean, height: Dp, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().height(height).clickable(onClick = onClick).padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, color = Pc.PanelTitle, fontSize = 17.sp, modifier = Modifier.weight(1f))
         Switch(on, enabled = true)
@@ -487,12 +491,12 @@ private fun ToggleRow(label: String, on: Boolean, height: Dp, onClick: () -> Uni
 
 /** The faint 2 pt line between a group's rows. */
 @Composable
-private fun RowLine() {
+internal fun AnimationRowLine() {
     Box(Modifier.fillMaxWidth().height(2.dp).background(RowLineFill))
 }
 
 @Composable
-private fun Group(content: @Composable ColumnScope.() -> Unit) {
+internal fun AnimationGroup(content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Pc.ActionsGroup), content = content)
 }
 

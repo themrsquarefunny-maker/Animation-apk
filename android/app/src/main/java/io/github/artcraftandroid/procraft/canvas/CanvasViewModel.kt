@@ -10155,6 +10155,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun followAutoBars() {
         val s = session ?: return
+        if (timelineAway && !s.layingStroke()) timelineAway = false
         if (!barsHidden) autoHidBars = false
         val on = gestures.isOn(GesturePurpose.FULL_SCREEN, "AUTO")
         if (!on && !autoHidBars) return
@@ -10203,7 +10204,10 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         // a stroke on a locked or hidden layer, or a group, drew nothing: say why (text layers ask to rasterize instead)
         if (adjustment == null && !currentIsText()) currentTakesChanges(paint = true)
         refreshFlags()
-        if (animation != null) refreshFrameThumbnails()
+        if (animation?.pages == false) {
+            session?.let { layers = it.layers() }
+            refreshTimeline()
+        } else if (animation != null) refreshFrameThumbnails()
         refreshReference()
         recordFrame()
         // the stroke's colour went into the history (painting with the brush, not an adjustment on)
@@ -10257,6 +10261,86 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         private set
     private var playJob: Job? = null
 
+    // ---- the timeline ----
+
+    var timeline by mutableStateOf<io.github.artcraftandroid.procraft.core.TimelineState?>(null)
+        private set
+    var timelineExpanded by mutableStateOf(true)
+    /** The cell whose actions show: its row and frame. */
+    var timelineMenu by mutableStateOf<Pair<ULong, Int>?>(null)
+    var timelineBounds = androidx.compose.ui.geometry.Rect.Zero
+    /** Hidden while a stroke goes under it. */
+    var timelineAway by mutableStateOf(false)
+        private set
+    private var timelineJob: Job? = null
+
+    fun strokeAt(x: Float, y: Float) {
+        if (timeline != null && !timelineAway && timelineBounds.contains(Offset(x, y)) && session?.layingStroke() == true) timelineAway = true
+    }
+
+    private fun refreshTimeline() {
+        val s = session ?: return
+        timelineJob?.cancel()
+        timelineJob = viewModelScope.launch {
+            val read = withContext(Dispatchers.Default) { s.timeline() }
+            if (session === s) timeline = read
+        }
+    }
+
+    /** A timeline edit, then everything read again. */
+    private fun timelineChange(f: (CanvasSession) -> Any?) {
+        stopPlaying()
+        layerChange(f = f)
+    }
+
+    private fun timelineMove(f: (CanvasSession) -> Unit) {
+        stopPlaying()
+        val s = session ?: return
+        f(s)
+        layers = s.layers()
+        refreshFlags()
+        refreshTimeline()
+    }
+
+    fun seekTimeline(frame: Int) = timelineMove { it.timelineSeek(frame.coerceAtLeast(0).toUInt()) }
+
+    fun selectTimeline(row: ULong, frame: Int) {
+        timelineMenu = null
+        timelineMove { it.timelineSelect(row, frame.coerceAtLeast(0).toUInt()) }
+    }
+
+    fun openCellMenu(row: ULong, frame: Int) {
+        selectTimeline(row, frame)
+        animationSettingsOpen = false
+        timelineMenu = row to frame
+    }
+
+    /** A drawing at [frame]; where one starts already, on the next frame. */
+    fun newDrawing(row: ULong, frame: Int, copy: Boolean) = timelineChange { s ->
+        var added = s.timelineNewDrawing(row, frame.toUInt(), copy)
+        if (added == io.github.artcraftandroid.procraft.core.DrawingAdded.TAKEN) {
+            // the row's id may be the same: only a plain layer's changes, and it is taken at 0 alone
+            added = s.timelineNewDrawing(row, (frame + 1).toUInt(), copy)
+        }
+        when (added) {
+            io.github.artcraftandroid.procraft.core.DrawingAdded.NO_ROOM -> message = noRoom()
+            io.github.artcraftandroid.procraft.core.DrawingAdded.CANNOT_ANIMATE -> message = "Layers with a mask, clipping, text or filter can't be animated yet."
+            io.github.artcraftandroid.procraft.core.DrawingAdded.TAKEN -> message = "There is already a drawing there."
+            io.github.artcraftandroid.procraft.core.DrawingAdded.DONE -> {}
+        }
+    }
+
+    fun deleteDrawing(row: ULong, frame: Int) = timelineChange { it.timelineDeleteDrawing(row, frame.toUInt()) }
+    fun moveDrawing(row: ULong, from: Int, to: Int) = timelineChange { it.timelineMoveDrawing(row, from.toUInt(), to.toUInt()) }
+    fun insertFrame(at: Int) = timelineChange { it.timelineInsertFrame(at.toUInt()) }
+    fun removeFrame(at: Int) = timelineChange { it.timelineRemoveFrame(at.toUInt()) }
+    fun setTimelineLength(frames: Int) = timelineChange { it.timelineSetLength(frames.coerceAtLeast(1).toUInt()) }
+    fun setAutoKey(on: Boolean) = timelineChange { it.timelineSetAutoKey(on) }
+    fun setRowOnion(row: ULong, on: Boolean) = timelineChange { it.timelineSetRowOnion(row, on) }
+    fun setRowAlphaLock(row: ULong, on: Boolean) = timelineChange { it.timelineSetRowAlphaLock(row, on) }
+    fun setRowVisible(row: ULong, on: Boolean) = timelineChange { it.setLayerVisible(row, on) }
+    fun setRowLocked(row: ULong, on: Boolean) = timelineChange { it.setLayerLocked(row, on) }
+
     var animationSettingsOpen by mutableStateOf(false)
     var frameOptionsOpen by mutableStateOf(false)
 
@@ -10277,6 +10361,12 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         val s = session ?: return
         val settings = s.animationSettings()
         animation = settings
+        if (settings?.pages == false) {
+            refreshTimeline()
+            return
+        }
+        timeline = null
+        timelineMenu = null
         if (settings == null) {
             animationFrames = emptyList()
             frameSlots = emptyList()
