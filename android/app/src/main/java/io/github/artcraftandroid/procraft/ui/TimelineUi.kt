@@ -2,12 +2,9 @@ package io.github.artcraftandroid.procraft.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -205,35 +202,28 @@ private fun Toggle(glyph: String, on: Boolean, onClick: () -> Unit) {
 @Composable
 private fun Cells(vm: CanvasViewModel, row: TimelineRow, t: TimelineState, frames: Int, shown: Int) {
     val current by rememberUpdatedState(row)
-    // a dragged drawing: where from and where it is now
-    var dragged by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    // where a long press began and where it is now
+    var press by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     Box(
         Modifier.size(CellWidth * frames, RowHeight)
             .pointerInput(row.id) {
-                detectTapGestures(
-                    onTap = { vm.selectTimeline(current.id, (it.x / CellWidth.toPx()).toInt()) },
-                    onLongPress = { vm.openCellMenu(current.id, (it.x / CellWidth.toPx()).toInt()) },
-                )
+                detectTapGestures { vm.selectTimeline(current.id, (it.x / CellWidth.toPx()).toInt()) }
             }
-            // a drawing drags along its row; elsewhere a drag scrolls
             .pointerInput(row.id) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    fun cell(x: Float) = (x / CellWidth.toPx()).toInt().coerceAtLeast(0)
-                    val from = cell(down.position.x)
-                    if (current.drawings.none { it.start.toInt() == from }) return@awaitEachGesture
-                    val start = awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ -> change.consume() }
-                        ?: return@awaitEachGesture
-                    vm.timelineMenu = null
-                    dragged = from to cell(start.position.x)
-                    val dropped = horizontalDrag(start.id) {
-                        it.consume()
-                        dragged = from to cell(it.position.x)
-                    }
-                    val to = dragged?.second
-                    dragged = null
-                    if (dropped && to != null && to != from) vm.moveDrawing(current.id, from, to)
-                }
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { val f = (it.x / CellWidth.toPx()).toInt(); press = f to f },
+                    onDrag = { change, _ ->
+                        change.consume()
+                        press = press?.copy(second = (change.position.x / CellWidth.toPx()).toInt().coerceAtLeast(0))
+                    },
+                    onDragEnd = {
+                        press?.let { (from, to) ->
+                            if (from == to) vm.openCellMenu(current.id, from) else vm.moveDrawing(current.id, from, to)
+                        }
+                        press = null
+                    },
+                    onDragCancel = { press = null },
+                )
             }
             .drawBehind {
                 val w = CellWidth.toPx()
@@ -252,10 +242,7 @@ private fun Cells(vm: CanvasViewModel, row: TimelineRow, t: TimelineState, frame
                         drawRect(DrawingFill, Offset(x, size.height / 2 - 1.dp.toPx()), Size(w, 2.dp.toPx()))
                     }
                 }
-                dragged?.let { (from, to) ->
-                    drawRect(Playhead, Offset(to * w, 0f), Size(w, size.height), style = Stroke(2.dp.toPx()))
-                    drawing(to * w, w, starts[from]?.blank == true)
-                }
+                press?.let { (_, to) -> drawRect(Playhead, Offset(to * w, 0f), Size(w, size.height), style = Stroke(2.dp.toPx())) }
                 drawRect(LineColor, Offset(0f, size.height - 1f), Size(size.width, 1f))
             },
     )
