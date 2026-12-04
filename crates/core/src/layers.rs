@@ -556,24 +556,31 @@ impl CanvasSession {
     /// Top layer first, as the panel lists them.
     pub fn layers(&self) -> Vec<LayerInfo> {
         let st = self.shared.lock();
-        let current = st.doc.current();
+        // looked up once: the list stays quick with many layers
+        let current = st.doc.row_of(st.doc.current());
+        let tracks: std::collections::HashSet<LayerId> =
+            st.doc.layers().iter().filter(|l| l.track).map(|l| l.id).collect();
         st.doc
             .layers()
             .iter()
             .rev()
             // a track's drawings are its one row
-            .filter(|l| st.doc.track_of(l.id).is_none())
+            .filter(|l| l.kind == LayerKind::Mask || l.parent.is_none_or(|p| !tracks.contains(&p)))
             .map(|l| LayerInfo {
                 id: l.id.0,
                 name: l.name.clone(),
                 visible: l.visible,
                 opacity: l.opacity,
                 blend: l.blend.id(),
-                alpha_lock: st.doc.layer(st.doc.shown_of(l.id)).is_some_and(|d| d.alpha_lock),
+                alpha_lock: if l.track {
+                    st.doc.layer(st.doc.shown_of(l.id)).is_some_and(|d| d.alpha_lock)
+                } else {
+                    l.alpha_lock
+                },
                 clipped: l.clipped,
                 // a plugin's layer its plugin can't take strokes on (off, say) shows locked
                 locked: st.doc.is_locked(l.id) || st.plugin_layer_off(l.id),
-                current: l.id == st.doc.row_of(current),
+                current: l.id == current,
                 picked: st.doc.is_picked(l.id),
                 reference: l.reference,
                 private: l.private,
