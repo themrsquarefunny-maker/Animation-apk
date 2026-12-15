@@ -1,0 +1,177 @@
+name: Build
+
+# Compila los APK release (arm64 y legacy-armeabi-v7a) y los deja como artifact descargable.
+# En un tag v<version> además crea una GitHub Release en borrador con los APK y SHA256SUMS.txt.
+#
+# Firma: si existen estos secrets (Settings > Secrets and variables > Actions) se firma con la
+# clave real; si no, con la clave debug y, en un tag, el workflow falla a propósito:
+#   PROCRAFT_KEYSTORE_BASE64    keystore en base64:  base64 -w0 release.p12
+#   PROCRAFT_KEYSTORE_PASSWORD  contraseña del keystore
+#   PROCRAFT_KEY_ALIAS          alias de la clave
+#   PROCRAFT_KEY_PASSWORD       contraseña de la clave
+#
+# Para publicar una versión: sube procraft.version y procraft.versionCode en
+# android/gradle.properties (tienen que coincidir, lo comprueba el propio build) y pushea el tag.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  # un tag nunca se cancela a medias; el resto, sí, para no gastar minutos en builds viejos
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  # >= rust-version ("1.95") de Cargo.toml; misma versión que usa el upstream
+  RUST_VERSION: "1.99.0"
+  # el mismo que pide android/app/build.gradle.kts (ndkVersion)
+  NDK_VERSION: "29.0.14206865"
+
+jobs:
+  build-apk:
+    name: APK (release)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: v
+        name: Resolver versión
+        run: |
+          listed="$(sed -n 's/^procraft\.version=//p' android/gradle.properties | tr -d '\r')"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            v="${GITHUB_REF_NAME#v}"
+            if [ "$v" != "$listed" ]; then
+              echo "::error::El tag v$v no coincide con procraft.version=$listed de android/gradle.properties. Sube la versión (y procraft.versionCode) antes de taggear."
+              exit 1
+            fi
+          else
+            v="$listed"
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "### ProCraft $v" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: aarch64-linux-android, armv7-linux-androideabi
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: build-apk
+
+      - name: Instalar cargo-ndk y el NDK de Android
+        run: |
+          # la versión fijada para que el build sea reproducible entre máquinas
+          cargo install cargo-ndk --version 4.1.2 --locked
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" >/dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      - name: Clave de firma (solo releases firmadas de verdad)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.PROCRAFT_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.p12"
+            echo "PROCRAFT_KEYSTORE=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
+          elif [ "$GITHUB_REF_TYPE" = tag ]; then
+            echo "::error::Sin clave de release: un tag nunca se firma con la clave debug. Crea el secret PROCRAFT_KEYSTORE_BASE64 (ver la cabecera de este archivo)."
+            exit 1
+          else
+            echo "::warning::Sin clave de release: este APK va firmado con la clave debug (se instala, pero no actualiza una versión publicada)."
+          fi
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Compilar APKs release
+        working-directory: android
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          PROCRAFT_KEYSTORE_PASSWORD: ${{ secrets.PROCRAFT_KEYSTORE_PASSWORD }}
+          PROCRAFT_KEY_ALIAS: ${{ secrets.PROCRAFT_KEY_ALIAS }}
+          PROCRAFT_KEY_PASSWORD: ${{ secrets.PROCRAFT_KEY_PASSWORD }}
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          # un APK por ABI, como en las releases: arm64 para tablets actuales,
+          # legacy-armeabi-v7a solo para tablets 32-bit viejas
+          for build in arm64-v8a:arm64 armeabi-v7a:legacy-armeabi-v7a; do
+            ./gradlew --no-daemon :app:assembleRelease "-Pprocraft.abis=${build%:*}"
+            cp app/build/outputs/apk/release/app-release.apk \
+               "$GITHUB_WORKSPACE/dist/procraft-$VERSION-android-${build#*:}.apk"
+          done
+          ls -lh "$GITHUB_WORKSPACE/dist"
+
+      - name: Verificar firma
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -n 1)apksigner"
+          {
+            echo
+            echo "### APKs de la versión $VERSION"
+          } >> "$GITHUB_STEP_SUMMARY"
+          for apk in dist/*.apk; do
+            certs="$("$apksigner" verify --print-certs "$apk")"
+            if [ "$GITHUB_REF_TYPE" = tag ] && grep -q "CN=Android Debug" <<<"$certs"; then
+              echo "::error::$apk está firmado con la clave debug"
+              exit 1
+            fi
+            {
+              echo "    $(basename "$apk")"
+              grep -E "certificate (DN|SHA-256)" <<<"$certs" | sed 's/^/      /'
+            } >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: procraft-${{ steps.v.outputs.version }}-apks
+          path: dist/*.apk
+          if-no-files-found: error
+
+      - name: Borrar la clave de firma
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.p12"
+
+  release:
+    name: GitHub Release (borrador)
+    needs: build-apk
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.build-apk.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: procraft-${{ needs.build-apk.outputs.version }}-apks
+          path: dist
+
+      - name: Checksums y release en borrador
+        run: |
+          (cd dist && sha256sum -- *.apk > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          args=(--draft --verify-tag --title "$GITHUB_REF_NAME" --notes "## What's Changed")
+          # 0.0.8-beta, 1.0.0-rc.1… son pre-releases; una versión pelada, no
+          case "$VERSION" in *-*) args+=(--prerelease) ;; esac
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "${args[@]}" -- dist/*
+          fi
